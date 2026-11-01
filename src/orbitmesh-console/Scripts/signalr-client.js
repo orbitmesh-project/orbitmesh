@@ -19,9 +19,10 @@ function buildHubUrl(serverUri, hubName, connectionInfo) {
 // Wraps a HubConnection with a small start/stop/onConnectionStateChanged/on/invoke surface -
 // every proxy below is built on top of it.
 class ConnectionWrapper {
-    constructor(serverUri, hubName, connectionInfo) {
+    // tokenFactory: where the access token of a signed-in person comes from, read at each (re)connection so a renewed one is used.
+    constructor(serverUri, hubName, connectionInfo, tokenFactory) {
         this.hubConnection = new nativeSignalR.HubConnectionBuilder()
-            .withUrl(buildHubUrl(serverUri, hubName, connectionInfo))
+            .withUrl(buildHubUrl(serverUri, hubName, connectionInfo), tokenFactory ? { accessTokenFactory: () => tokenFactory() || "" } : {})
             .withAutomaticReconnect([0, 2000, 3000, 5000, 10000, 10000])
             .configureLogging(nativeSignalR.LogLevel.Warning)
             .build();
@@ -56,6 +57,15 @@ class ConnectionWrapper {
 
     stop() {
         return this.hubConnection.stop();
+    }
+
+    // A hub authorizes a connection once, when it is negotiated, and an access token lives only minutes: the new token is
+    // handed over on the open connection (the hubs' Reauthenticate) before the old one ends, or the Server closes it.
+    reauthenticate(token) {
+        if (this.hubConnection.state !== nativeSignalR.HubConnectionState.Connected) {
+            return Promise.resolve();
+        }
+        return this.hubConnection.invoke("Reauthenticate", token);
     }
 
     onConnectionStateChanged(listener) {
@@ -222,16 +232,15 @@ class ControllerProxy {
 }
 
 // accessKey is for machine callers (an external dashboard authenticating with a Machine credential - see the
-// "Hosting other sites" guide). The Console itself passes null: its connections carry no AccessKey, the
-// browser sends the HttpOnly session cookie with the WebSocket handshake and the server authenticates the
-// connection from that (same-origin only).
-export function createOrbitMeshConsumer(serverUri, accessKey, friendlyName) {
-    const connection = new ConnectionWrapper(serverUri, "ConsumerHub", { EdgeName: "Consumer", PackageName: friendlyName, AccessKey: accessKey });
+// "Hosting other sites" guide). The Console itself passes null and a tokenFactory instead: its connections carry the
+// access token of the person signed in (the Server's own authorization server issued it, see oidc.js).
+export function createOrbitMeshConsumer(serverUri, accessKey, friendlyName, tokenFactory) {
+    const connection = new ConnectionWrapper(serverUri, "ConsumerHub", { EdgeName: "Consumer", PackageName: friendlyName, AccessKey: accessKey }, tokenFactory);
     return new ConsumerProxy(connection);
 }
 
-export function createOrbitMeshController(serverUri, accessKey, friendlyName) {
-    const connection = new ConnectionWrapper(serverUri, "ControlHub", { EdgeName: "Controller", PackageName: friendlyName, AccessKey: accessKey });
+export function createOrbitMeshController(serverUri, accessKey, friendlyName, tokenFactory) {
+    const connection = new ConnectionWrapper(serverUri, "ControlHub", { EdgeName: "Controller", PackageName: friendlyName, AccessKey: accessKey }, tokenFactory);
     return new ControllerProxy(connection);
 }
 

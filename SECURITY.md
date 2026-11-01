@@ -51,8 +51,8 @@ key, say), with `localhostOnly`, your reverse proxy or a firewall.
 A credential is either:
 
 - **Human** — a console login (username + password). The server never stores the password itself,
-  only a salted PBKDF2-SHA256 hash (600,000 iterations). It cannot be reversed or displayed again after
-  creation. A Human credential is not something you present on each request: you sign in with it and get a
+  only a salted Argon2id hash (19 MiB, 2 passes; PBKDF2-SHA256 hashes from earlier versions still work and
+  are replaced at the next sign-in). It cannot be reversed or displayed again after creation. A Human credential is not something you present on each request: you sign in with it and get a
   session (see "Signing in" below).
 - **Machine** — a bearer token for an Edge or a package (the PAT equivalent on most other platforms).
   The server stores it encrypted (AES-256-GCM) rather than hashed, because it has to hand the real value
@@ -82,10 +82,10 @@ package.
 
 ## Signing in
 
-People sign in to the Console with a username and password (`POST /rest/auth/login`) or through single
-sign-on (below). Either way the result is a **session**: the browser gets one random opaque token in a
+People sign in on the **Server's own sign-in page** (`/connect/login`, reached from `/connect/authorize` - see "Access tokens" below) with a
+username and password (`POST /rest/auth/login`) or through single sign-on (below). Either way the result is a **session**: the browser gets one random opaque token in a
 cookie that is `HttpOnly` (scripts can't read it), `SameSite=Strict` and `Secure` over HTTPS, and the
-Server keeps only its SHA-256 (`keys/sessions.json`, so sessions survive a restart). Nothing derived
+Server keeps only its SHA-256 (`data/sessions.json`, so sessions survive a restart). Nothing derived
 from the password is ever stored in the browser or sent again.
 
 - A session ends on its own after 30 minutes without use (`Auth:SessionIdleMinutes`) and never lasts
@@ -115,9 +115,12 @@ session cookie as above. Configure it under `OrbitMesh:Auth:Oidc` (see the "Acce
 full walk-through, including the Authelia side):
 
 - **Who may sign in, and with what, is decided by the provider's groups**, through `RoleMappings`
-  (`{ "group": "orbitmesh-admins", "scopes": ["*"] }`). A user gets the union of the scopes of every
+  (`{ "group": "orbitmesh-admins", "role": "Administrator" }`; `Viewer` and `Operator` exist too, and a
+  mapping may also list `scopes` on top of its role). A user gets the union of the scopes of every
   mapping whose group they belong to; a user with no matching group is refused. Mappings are read live,
-  so editing one applies to open sessions.
+  so editing one applies to open sessions. Local accounts use the same roles (`role`, plus `scopes` added
+  and `deniedScopes` removed): a role is resolved at each check, so an account follows a role that a
+  newer Server changes.
 - Such a user is named `oidc:<login>` in the audit log and has no credential entry; the `oidc:` prefix is
   reserved so a local credential can't pose as one. Authorizations (the per-target rules) default to
   Allow for them - scopes are the gate.
@@ -181,6 +184,34 @@ Edge). Create the account immediately after the first start, on a trusted networ
 firewalled. The last remaining credential can't be deleted, so the server can't be put back into this
 state through the API.
 
+## Access tokens (OAuth)
+
+Beside the AccessKeys, the Server runs an authorization server (OAuth 2.1 / OpenID Connect, OpenIddict). A caller gets a short
+JWT access token from it (`/connect/token`; `/.well-known/openid-configuration` describes it) and presents it as
+`Authorization: Bearer <token>` wherever it would present a key. The token only says *who* the caller is; what it may do is
+still the credential the configuration assigns to it, read live on every call.
+
+- **Edges** prove themselves with a key pair: the private key never leaves the Edge, the Server keeps the public key
+  (`Edges[].PublicKey`). There is no shared secret to leak, from the Server or from the Edge's configuration.
+- **Packages** get their token from their Edge (token exchange) and renew it with a rotating refresh token; the Edge hands it
+  over in the environment, not on the command line. Reusing a refresh token ends its chain.
+- **Scripts and kiosks** are `Auth:OAuth:Clients`: a key pair, or the device flow (the screen shows a code, an administrator
+  approves it in the Console).
+- **Revocation is immediate**: remove the Edge, the package or the client from the configuration and its tokens stop working at
+  once, its open connections are closed, and it cannot renew. Tokens last ten minutes by default.
+- Keys and the token database live in `data/` (not backed up, not needed: lose it and clients ask for new tokens).
+
+- **The Console** is a browser application that signs people in with the standard authorization-code flow and PKCE. It never sees a
+  password: the Server's sign-in page asks for it (or sends the person to the identity provider, Authelia...), then the Console receives a
+  short access token and a rotating refresh token, kept **in the page's memory only** (nothing in `localStorage`). The token is bound to the
+  person's session: signing out, disabling the account or resetting its password ends it at once, and what it may do is what the session may
+  do right now. The Console can be hosted apart from the Server (its address in `AllowedOrigins` and `Auth:OAuth:ConsoleRedirectUris`).
+  If the identity provider is down, the local account on the same page is the way in. The trade-off against a back-end for the front-end (BFF)
+  is that a script injected into the Console could read the token in memory for the few minutes it lives: the Console loads no third-party
+  script, and the Server sets a strict content security policy on its sign-in page.
+
+AccessKeys, API tokens and the session cookie are still accepted beside all this.
+
 ## Edge enrollment
 
 An Edge with no valid credential enrolls through the unauthenticated `rest/enroll` endpoints
@@ -194,7 +225,7 @@ pending list shows only self-declared data: approve an Edge you recognise.
 
 ## What's already in place
 
-- **Salted PBKDF2 password hashing** (Human), **AES-256-GCM encryption** (Machine) and **server-side
+- **Salted Argon2id password hashing** (Human), **AES-256-GCM encryption** (Machine) and **server-side
   sessions** - see above. A verified AccessKey is remembered (by hash, in memory) until the configuration
   reloads, so authorization checks don't re-run the key derivation on every request.
 - **Rate limiting** (`LoginAttemptLimiter`) - 10 failed attempts from the same IP within 5 minutes
@@ -255,8 +286,9 @@ pending list shows only self-declared data: approve an Edge you recognise.
   lockout, `localhostOnly` and the single sign-on redirect address all depend on them.
 - Create the **first admin right away**, or configure single sign-on (which removes that step).
 - **Back up `appsettings.json` and the `keys/` folder together.** Without `keys/credential-encryption.key`
-  Machine keys can't be read back. `keys/` also holds the sessions (`sessions.json`, hashes only) and the
-  Data Protection ring used by single sign-on - keep its permissions tight.
+  Machine keys can't be read back. `keys/` also holds the Data Protection ring used by single sign-on - keep
+  its permissions tight. The sessions (`data/sessions.json`, hashes only) are not worth backing up: losing
+  them only signs people in again.
 - Use **API tokens, with an expiry,** for scripts, dashboards and kiosks; keep Machine keys for Edges and packages.
 - Give each Machine credential or token **only the scopes it needs** and tighten its `authorizations`: a dashboard
   that only displays telemetry needs `telemetry:read`, nothing else.

@@ -163,7 +163,7 @@ public sealed class FreshInstallTests(FreshInstallServer server) : IClassFixture
         Assert.Single(server.Options.CurrentValue.Credentials);
 
         // The administrator is stored as a password hash and can sign in and administer.
-        Assert.StartsWith("PWD$600000$", server.Options.CurrentValue.Credentials.Single().AccessKey, StringComparison.Ordinal);
+        Assert.StartsWith("ARGON2ID$",server.Options.CurrentValue.Credentials.Single().AccessKey, StringComparison.Ordinal);
         var token = await api.SignInAsync("boss", password);
         using var me = await api.GetAsync("rest/auth/me", Caller.Session(token));
         var scopes = ((JsonArray)JsonNode.Parse(await me.Content.ReadAsStringAsync())!["Scopes"]!).Select(s => (string)s!).ToList();

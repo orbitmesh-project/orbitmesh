@@ -16,7 +16,7 @@ public sealed class DoorHandler(IOrbitMeshDirectory directory, IHttpContextAcces
         var key = http?.GetEffectiveAccessKey();
         if (http != null
             && directory.CheckAccess(edgeName, packageName, key, requirement.AccessType)
-            && (requirement.RequiredScope == null || directory.FindCredential(key)?.Scopes.Contains(requirement.RequiredScope) == true))
+            && (requirement.RequiredScope == null || directory.FindCredential(key)?.HasScope(requirement.RequiredScope) == true))
         {
             http.GetRequestState().DoorPassed = true;
             context.Succeed(requirement);
@@ -53,12 +53,12 @@ public sealed class PackageDownloadHandler(IOrbitMeshDirectory directory, IHttpC
             && !ReservedEdgeNames.Contains(edgeName, StringComparer.OrdinalIgnoreCase)
             && string.Equals(packageName, OrbitMeshDefaultNames.EdgePackageName, StringComparison.OrdinalIgnoreCase)
             && directory.EdgeExists(edgeName)
-            && credential?.Scopes.Contains(OrbitMeshScope.EdgeConnect) == true
+            && credential?.HasScope(OrbitMeshScope.EdgeConnect) == true
             && directory.CheckAccess(edgeName, packageName, key, OrbitMeshAccessType.OrbitMesh);
 
         // Or a person or script let in at the Management door, allowed to read packages.
         var asManager = !asEdge
-            && credential?.Scopes.Contains(OrbitMeshScope.PackagesRead) == true
+            && credential?.HasScope(OrbitMeshScope.PackagesRead) == true
             && directory.CheckAccess(edgeName, packageName, key, OrbitMeshAccessType.Management);
 
         if (asEdge || asManager)

@@ -4,6 +4,71 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions match `<Versio
 `OrbitMesh.Server.csproj`, which is what's reported to the update server (see
 `Services/ServerSelfUpdater.cs` and `Services/UpdateCheckService.cs`).
 
+## [1.6.0]
+
+First part of the v2 security architecture (docs/adr/0001-v2-security-architecture.md). Everything here is additive: the
+AccessKeys, API tokens and sessions keep working exactly as before, beside the new way.
+
+### Added
+
+- **Built-in roles**: Viewer, Operator and Administrator for people, Integration for scripts and dashboards, Edge for an Edge's own
+  credential (`OrbitMeshRole`). A role is a fixed set of scopes. A credential names one (`role`) and may hold more scopes on top
+  of it (`scopes`) or lose some (`deniedScopes`, which win); a single-sign-on mapping names one too (`{ "group": ..., "role":
+  "Operator" }`). The role is resolved when a request is checked, so an account follows a role that a newer Server changes. A
+  credential with no `role` holds exactly its `scopes`, as before. `GET rest/management/roles` lists them, credentials list their
+  `EffectiveScopes`, and API tokens can be created from a role. The Edge role is refused to a person or a token; handing out a role
+  needs every scope it comes to (the delegation rule); the first administrator created at setup is an Administrator by role.
+- **An authorization server** (OAuth 2.1 / OpenID Connect, OpenIddict) built into the Server. An Edge, a package, a script or
+  a kiosk gets a short-lived JWT access token from it (`/connect/token`, discovery at `/.well-known/openid-configuration`)
+  instead of presenting a shared secret on every call. The Server accepts that token anywhere it accepted an AccessKey - REST
+  doors, hubs, package downloads - and what its holder may do is still the credential the configuration assigns to it.
+  - **Edges** prove themselves with a key pair (`private_key_jwt`, RFC 7523). `Edges[].PublicKey` is all the Server keeps:
+    nothing it holds can be used to pose as that Edge.
+  - **Packages** get their token from their Edge by token exchange (RFC 8693), with a rotating refresh token; a refresh token
+    used twice ends its whole chain.
+  - **Scripts and kiosks** are `Auth:OAuth:Clients`: with a public key (`client_credentials`) or through the **device flow**
+    (RFC 8628): the screen shows a code, an administrator approves it (`/connect/verify`, scope `credentials:manage`).
+  - A token names its holder, so an Edge or a package no longer needs to send `EdgeName`/`PackageName`; one that sends
+    them still has them checked against the token.
+- **Revocation by configuration is immediate.** The configuration is the authority: remove an Edge's `PublicKey`, an Edge, a
+  package or an OAuth client and its tokens stop working at once on REST, its open hub connections are closed within half a
+  second, and it cannot renew. (Tokens last `Auth:OAuth:AccessTokenMinutes`, 10 by default; `ClockSkew` is zero.)
+- **Hub connections renew their token on the open connection**: the hubs gain `Reauthenticate(accessToken)`, which the Edge
+  and the packages call at about half of the token's life - no disconnection, nothing lost. A connection whose token ends
+  without being renewed is closed.
+- **Edge enrollment with a public key**: `EnrollRequest.PublicKey`; approving such an Edge records the key and a credential
+  of the new kind `Client` (no secret) and issues no AccessKey. A package added to a key-based Edge gets a `Client`
+  credential too. The pending list shows `UsesKeyPair`.
+- **People sign in to the Console with the authorization-code flow and PKCE.** `/connect/authorize` sends a browser that is not
+  signed in to the Server's own sign-in page (`/connect/login`: the local account and/or single sign-on, with its own strict content security
+  policy), and back; the Console (public client `orbitmesh-console`, a single-page application) receives a short access token and a
+  rotating refresh token. The token is a JWT of kind `person` **bound to the person's session**: it is only a proof that the session
+  exists, so signing out, disabling the account, resetting its password or an idle timeout ends it at once - and closes the hub
+  connections that came in with it - and what it may do is what the session may do right now (the same scopes, the same single-sign-on
+  groups). The Console served by this Server needs no configuration; one hosted elsewhere is listed in `Auth:OAuth:ConsoleRedirectUris`
+  and `AllowedOrigins`. A login cookie (`orbitmesh_login`, `HttpOnly`, `SameSite=Lax`, path `/connect`) tells `/connect/authorize` that
+  a person is already signed in; it carries the same token as the session cookie, which the Console no longer needs.
+- `POST rest/auth/logout` and `GET rest/auth/me` accept the access token as well as the session cookie.
+- `CredentialKind.Client`: a credential with no secret - it only says what an identity proven by a token may do.
+- `data/` next to the application: the authorization server's signing and encryption keys and its token database
+  (`openiddict.db`, SQLite). Not backed up and not needed: losing it only makes clients ask for new tokens. A self-update
+  carries it over (the database through SQLite's online backup).
+- `Auth:OAuth` configuration: `Enable`, `Issuer`, `AccessTokenMinutes`, `RefreshTokenHours`, `Clients`.
+
+### Changed
+
+- **Passwords are hashed with Argon2id** (19 MiB, 2 passes, 1 lane - OWASP's minimum profile) instead of PBKDF2-SHA256 at
+  600,000 iterations, which took about 5 seconds per sign-in on a Raspberry Pi. Existing PBKDF2 hashes keep working and are
+  replaced at the account's next successful sign-in; the parameters are stored in the hash, so they can be raised later the same way.
+- `UseAuthentication()` always runs (the authorization server and the OIDC callback are request handlers of that
+  middleware). No authentication scheme is the default, so nothing else is authenticated by it.
+- A wrong client assertion counts toward the per-address lock-out like a wrong AccessKey.
+- The Console's sessions file moved from `keys/sessions.json` to `data/sessions.json`, with the rest of the disposable state:
+  `keys/` now only holds what must be backed up. Everyone signs in once more after the upgrade; a self-update carries the file over.
+
+### Security
+
+- Package download and hub checks accept a token's identity only for the Edge or package it names.
 ## [1.5.0]
 
 ### Added

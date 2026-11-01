@@ -26,6 +26,7 @@ public sealed class ConfigurationGuardTests(ServerFixture server) : IClassFixtur
         var text = await response.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.DoesNotContain("PWD$", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("ARGON2ID$", text, StringComparison.Ordinal);
         Assert.DoesNotContain("ENC$", text, StringComparison.Ordinal);
         Assert.DoesNotContain("PBKDF2$", text, StringComparison.Ordinal);
         Assert.DoesNotContain(Accounts.OidcClientSecret, text, StringComparison.Ordinal);

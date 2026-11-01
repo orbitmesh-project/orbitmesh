@@ -13,11 +13,11 @@ namespace OrbitMesh.Server.Tests;
 public sealed class PasswordHasherTests
 {
     [Fact]
-    public void A_hash_carries_its_iteration_count_and_verifies_only_the_right_password()
+    public void A_hash_carries_its_parameters_and_verifies_only_the_right_password()
     {
         var hash = PasswordHasher.Hash("correct horse battery staple");
 
-        Assert.StartsWith("PWD$600000$", hash, StringComparison.Ordinal);
+        Assert.StartsWith("ARGON2ID$19456$2$1$", hash, StringComparison.Ordinal);
         Assert.True(PasswordHasher.IsHashed(hash));
         Assert.True(PasswordHasher.Verify(hash, "correct horse battery staple"));
         Assert.False(PasswordHasher.Verify(hash, "correct horse battery stapl"));
@@ -38,22 +38,54 @@ public sealed class PasswordHasherTests
     [InlineData("PWD$600000$not base64$also not")]
     [InlineData("PWD$0$AAAA$AAAA")]
     [InlineData("PWD$-5$AAAA$AAAA")]
+    [InlineData("ARGON2ID$")]
+    [InlineData("ARGON2ID$19456$2$1$AAAA")]
+    [InlineData("ARGON2ID$19456$2$1$not base64$also not")]
+    [InlineData("ARGON2ID$notanumber$2$1$AAAAAAAAAAA=$AAAAAAAAAAAAAAAAAAAAAA==")]
+    [InlineData("ARGON2ID$99999999$2$1$AAAAAAAAAAA=$AAAAAAAAAAAAAAAAAAAAAA==")]
+    [InlineData("ARGON2ID$19456$0$1$AAAAAAAAAAA=$AAAAAAAAAAAAAAAAAAAAAA==")]
     public void Garbage_never_verifies_and_never_throws(string stored)
     {
         Assert.False(PasswordHasher.Verify(stored, "anything"));
     }
 
     [Fact]
-    public void A_hash_made_with_fewer_iterations_is_marked_for_upgrade()
+    public void A_pbkdf2_hash_from_an_earlier_server_still_verifies_and_is_marked_for_upgrade()
     {
         var salt = RandomNumberGenerator.GetBytes(16);
-        var key = Rfc2898DeriveBytes.Pbkdf2("pw", salt, 100_000, HashAlgorithmName.SHA256, 32);
-        var old = $"PWD$100000${Convert.ToBase64String(salt)}${Convert.ToBase64String(key)}";
+        var key = Rfc2898DeriveBytes.Pbkdf2("pw", salt, 600_000, HashAlgorithmName.SHA256, 32);
+        var old = $"PWD$600000${Convert.ToBase64String(salt)}${Convert.ToBase64String(key)}";
 
+        Assert.True(PasswordHasher.IsHashed(old));
         Assert.True(PasswordHasher.NeedsRehash(old));
         Assert.True(PasswordHasher.Verify(old, "pw"));
+        Assert.False(PasswordHasher.Verify(old, "pW"));
         Assert.False(PasswordHasher.NeedsRehash(PasswordHasher.Hash("pw")));
         Assert.False(PasswordHasher.NeedsRehash("not a hash"));
+    }
+
+    [Fact]
+    public void An_argon2_hash_made_with_weaker_parameters_is_marked_for_upgrade_but_still_verifies()
+    {
+        var current = PasswordHasher.Hash("pw");
+        var parts = current["ARGON2ID$".Length..].Split('$');
+        var weaker = $"ARGON2ID$8192$1$1${parts[3]}${parts[4]}";
+
+        // Same salt and key, other parameters: it no longer matches, but the parameters alone say it needs an upgrade.
+        Assert.True(PasswordHasher.NeedsRehash(weaker));
+        Assert.False(PasswordHasher.Verify(weaker, "pw"));
+    }
+
+    [Fact]
+    public void Verifying_costs_under_a_second_on_a_development_machine()
+    {
+        var hash = PasswordHasher.Hash("timing");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        PasswordHasher.Verify(hash, "timing");
+        watch.Stop();
+
+        // Only a tripwire against a change that makes sign-in much slower: a Raspberry Pi is an order of magnitude slower.
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"Verify took {watch.ElapsedMilliseconds} ms");
     }
 
     [Fact]
@@ -242,7 +274,7 @@ public sealed class SessionStoreTests : IDisposable
         Assert.Equal("alice", found.Name);
         Assert.True(found.IsFederated);
         Assert.Equal(["admins", "ops"], found.Groups);
-        var file = File.ReadAllText(Path.Combine(root, "keys", "sessions.json"));
+        var file = File.ReadAllText(Path.Combine(root, "data", "sessions.json"));
         Assert.DoesNotContain(token, file, StringComparison.Ordinal);
         Assert.Contains(session.Id, file, StringComparison.OrdinalIgnoreCase);
     }
@@ -250,8 +282,8 @@ public sealed class SessionStoreTests : IDisposable
     [Fact]
     public void A_damaged_sessions_file_starts_the_store_empty_instead_of_failing()
     {
-        Directory.CreateDirectory(Path.Combine(root, "keys"));
-        File.WriteAllText(Path.Combine(root, "keys", "sessions.json"), "{ this is not json");
+        Directory.CreateDirectory(Path.Combine(root, "data"));
+        File.WriteAllText(Path.Combine(root, "data", "sessions.json"), "{ this is not json");
 
         var store = NewStore();
 

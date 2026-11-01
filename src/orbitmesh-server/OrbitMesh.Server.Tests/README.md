@@ -31,6 +31,9 @@ which identity opens which door. The tests are that table, executable:
 | `EdgeApprovalTests` | Enrolling, approving and managing an Edge as a standard administrator, and who may hand out `edge:connect` |
 | `ApiTokenTests` | API tokens: format, hash-only storage, doors, expiry, revocation, rotation, delegation, configuration-editor guards |
 | `BearerTests` | `Authorization: Bearer`, the door filled in when no names are sent, `access_token` on hubs only, nothing widened |
+| `OAuthTests` | The authorization server: a token with a key pair, forged or foreign assertions, what an Edge, package or client token opens and nothing more, package exchange and rotating refresh, immediate revocation by configuration, renewal on an open hub connection, the device flow |
+| `OAuthExpiryTests`, `OAuthRenewalTests` | A connection whose token runs out is closed; one that renews in time outlives it (each takes about a minute: tokens last one minute in the tests) |
+| `OAuthStateTests` | What the authorization server keeps in `data/`, and that a self-update carries it over |
 | `MetricsTests` | The public `/metrics` endpoint keeps working once there is traffic |
 | `SecurityPartsTests` | Password hashing, role mapper, session store, key cipher |
 

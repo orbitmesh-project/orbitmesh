@@ -4,7 +4,7 @@ namespace OrbitMesh.Server.Services;
 
 /// <summary>What the Console's pending-edges list shows - deliberately carries neither the poll-secret
 /// hash nor an approved key.</summary>
-public sealed record PendingEdgeInfo(string InstanceId, string EdgeName, string MachineName, string Platform, string RemoteIp, DateTime FirstSeenUtc, DateTime LastSeenUtc);
+public sealed record PendingEdgeInfo(string InstanceId, string EdgeName, string MachineName, string Platform, string RemoteIp, DateTime FirstSeenUtc, DateTime LastSeenUtc, bool UsesKeyPair = false);
 
 /// <summary>Result of an enroll/status call against <see cref="IPendingEdgeRegistry"/>.</summary>
 public enum EnrollOutcome
@@ -43,13 +43,17 @@ public interface IPendingEdgeRegistry
 
     /// <summary>Records or refreshes an enrollment attempt. A different <paramref name="secretHash"/>
     /// than the one already on file never overwrites it.</summary>
-    EnrollResult Enroll(string instanceId, string edgeName, string machineName, string platform, string remoteIp, byte[] secretHash);
+    EnrollResult Enroll(string instanceId, string edgeName, string machineName, string platform, string remoteIp, byte[] secretHash, string? publicKey = null);
+
+    /// <summary>The public key (an RSA JSON Web Key) a still-pending Edge enrolled with, null for one that will be given an AccessKey.</summary>
+    string? GetPublicKey(string instanceId);
 
     /// <summary>Status poll: refreshes LastSeenUtc and returns the key once approved.</summary>
     EnrollResult GetStatus(string instanceId, byte[] secretHash);
 
     /// <summary>Marks the entry approved under <paramref name="edgeName"/> (the name the admin chose, not
-    /// necessarily the one the Edge declared), keeping the new key for the Edge's next status poll.</summary>
+    /// necessarily the one the Edge declared), keeping the new key for the Edge's next status poll. An Edge that enrolled with
+    /// a public key is given no AccessKey: pass an empty one.</summary>
     void MarkApproved(string instanceId, string accessKey, string edgeName);
 
     void Remove(string instanceId);
@@ -66,7 +70,7 @@ public sealed class PendingEdgeRegistry : IPendingEdgeRegistry
     private sealed record Entry(
         string InstanceId, string EdgeName, string MachineName, string Platform, string RemoteIp,
         DateTime FirstSeenUtc, DateTime LastSeenUtc, byte[] SecretHash,
-        string? ApprovedAccessKey = null, DateTime? ApprovedAtUtc = null, string? ApprovedEdgeName = null);
+        string? ApprovedAccessKey = null, DateTime? ApprovedAtUtc = null, string? ApprovedEdgeName = null, string? PublicKey = null);
 
     private readonly object gate = new();
     private readonly Dictionary<string, Entry> entries = new(StringComparer.OrdinalIgnoreCase);
@@ -93,7 +97,7 @@ public sealed class PendingEdgeRegistry : IPendingEdgeRegistry
         }
     }
 
-    public EnrollResult Enroll(string instanceId, string edgeName, string machineName, string platform, string remoteIp, byte[] secretHash)
+    public EnrollResult Enroll(string instanceId, string edgeName, string machineName, string platform, string remoteIp, byte[] secretHash, string? publicKey = null)
     {
         lock (gate)
         {
@@ -108,7 +112,7 @@ public sealed class PendingEdgeRegistry : IPendingEdgeRegistry
                 // A late/duplicate enroll must not stomp an approval already recorded.
                 entries[instanceId] = existing.ApprovedAccessKey != null
                     ? existing with { LastSeenUtc = now }
-                    : existing with { EdgeName = edgeName, MachineName = machineName, Platform = platform, RemoteIp = remoteIp, LastSeenUtc = now };
+                    : existing with { EdgeName = edgeName, MachineName = machineName, Platform = platform, RemoteIp = remoteIp, LastSeenUtc = now, PublicKey = publicKey };
                 return ToResult(entries[instanceId]);
             }
 
@@ -116,7 +120,7 @@ public sealed class PendingEdgeRegistry : IPendingEdgeRegistry
             {
                 return new EnrollResult(EnrollOutcome.TooMany);
             }
-            var created = new Entry(instanceId, edgeName, machineName, platform, remoteIp, now, now, secretHash);
+            var created = new Entry(instanceId, edgeName, machineName, platform, remoteIp, now, now, secretHash, PublicKey: publicKey);
             entries[instanceId] = created;
             return ToResult(created);
         }
@@ -134,6 +138,15 @@ public sealed class PendingEdgeRegistry : IPendingEdgeRegistry
             }
             entries[instanceId] = entry with { LastSeenUtc = DateTime.UtcNow };
             return ToResult(entry);
+        }
+    }
+
+    public string? GetPublicKey(string instanceId)
+    {
+        lock (gate)
+        {
+            Purge();
+            return entries.TryGetValue(instanceId, out var entry) && entry.ApprovedAccessKey == null ? entry.PublicKey : null;
         }
     }
 
@@ -178,5 +191,5 @@ public sealed class PendingEdgeRegistry : IPendingEdgeRegistry
             : new EnrollResult(EnrollOutcome.Pending);
 
     private static PendingEdgeInfo ToInfo(Entry entry) =>
-        new(entry.InstanceId, entry.EdgeName, entry.MachineName, entry.Platform, entry.RemoteIp, entry.FirstSeenUtc, entry.LastSeenUtc);
+        new(entry.InstanceId, entry.EdgeName, entry.MachineName, entry.Platform, entry.RemoteIp, entry.FirstSeenUtc, entry.LastSeenUtc, entry.PublicKey != null);
 }

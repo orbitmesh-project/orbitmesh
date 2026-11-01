@@ -71,6 +71,62 @@ public sealed class AuthOptions
     public int SessionMaxHours { get; set; } = 24;
 
     public OidcOptions Oidc { get; set; } = new();
+
+    public OAuthOptions OAuth { get; set; } = new();
+}
+
+/// <summary>The authorization server built into the Server (OAuth 2.1 / OpenID Connect): Edges, packages and integrations
+/// get short-lived JWT access tokens from it instead of presenting a shared secret on every call. See docs/adr/0001.
+/// The legacy AccessKeys keep working beside it until they are removed.</summary>
+public sealed class OAuthOptions
+{
+    /// <summary>False turns the authorization server off and makes the Server refuse its tokens.</summary>
+    public bool Enable { get; set; } = true;
+
+    /// <summary>The issuer the tokens carry, and the audience a client assertion must name - normally the public base
+    /// URL of this Server (with a trailing slash). Empty: taken from each request, which is right unless a proxy changes
+    /// the host the Server sees (then list the proxy in TrustedProxies or set this).</summary>
+    public string Issuer { get; set; } = string.Empty;
+
+    /// <summary>An access token lives this long; a connection renews it on the open connection before it ends.</summary>
+    public int AccessTokenMinutes { get; set; } = 10;
+
+    /// <summary>A refresh token (a package's, a kiosk's) lives this long without being used.</summary>
+    public int RefreshTokenHours { get; set; } = 24;
+
+    /// <summary>Scripts, dashboards and kiosks. Edges and packages are not listed here: an Edge authenticates with the
+    /// public key of its entry in Edges, and a package with the token its Edge obtains for it.</summary>
+    public List<OAuthClientOptions> Clients { get; set; } = new();
+
+    /// <summary>Where the Console (a single-page application) may be sent back to after signing in. A Console served by this
+    /// Server (an enabled <c>FileServers</c> entry with <c>IsSpa</c>) needs no entry; one hosted elsewhere lists its callback
+    /// address here (<c>https://console.example.com/signin-callback</c>) and its origin in <c>AllowedOrigins</c>.</summary>
+    public List<string> ConsoleRedirectUris { get; set; } = [];
+}
+
+/// <summary>A script, a dashboard or a kiosk allowed to ask the Server for tokens. Removing it (or disabling it) ends its
+/// tokens at once, whatever their remaining lifetime.</summary>
+public sealed class OAuthClientOptions
+{
+    public required string ClientId { get; set; }
+
+    public bool Enable { get; set; } = true;
+
+    public string? Description { get; set; }
+
+    /// <summary>A client proves itself with a key pair: the public key as a JSON Web Key (RSA), the client signing a short
+    /// assertion with its private key (RFC 7523 private_key_jwt). Nothing secret is kept here. A client without a key can
+    /// only use the device flow.</summary>
+    public string? PublicKey { get; set; }
+
+    /// <summary>The device authorization flow (RFC 8628): the client shows a code, an administrator approves it in the
+    /// Console. For screens with no keyboard (a kiosk).</summary>
+    public bool AllowDeviceFlow { get; set; }
+
+    /// <summary>What the client may do: <see cref="OrbitMeshScope"/> names.</summary>
+    public List<string> Scopes { get; set; } = [];
+
+    public AuthorizationOptions Authorizations { get; set; } = new();
 }
 
 /// <summary>OpenID Connect single sign-on (authorization-code flow + PKCE, the Server being a confidential
@@ -118,7 +174,10 @@ public sealed class OidcRoleMapping
 {
     public string Group { get; set; } = string.Empty;
 
-    /// <summary>OrbitMeshScope names; "*" stands for every scope a person can hold (all but edge:connect and package:connect, which are for Machine credentials).</summary>
+    /// <summary>A built-in role (see OrbitMeshRole), resolved at each sign-in check. Optional: a mapping may list only Scopes.</summary>
+    public string? Role { get; set; }
+
+    /// <summary>OrbitMeshScope names, on top of the Role; "*" stands for every scope a person can hold (all but edge:connect and package:connect, which are for Machine credentials).</summary>
     public List<string> Scopes { get; set; } = [];
 }
 
@@ -171,7 +230,7 @@ public sealed class FileServerOptions
 // hands it back out verbatim (see PackageDescription.AccessKey / PackageInstance's launch args) so a
 // package can open its own connection with it, which a one-way hash could never support.
 //
-// Human: a Console login. AccessKey holds a salted PBKDF2 hash of the password (see PasswordHasher) -
+// Human: a Console login. AccessKey holds a salted Argon2id hash of the password (see PasswordHasher) -
 // nothing reads it back out, and a human-chosen password benefits far more from a deliberately slow hash
 // than a high-entropy random machine token does. A Human credential is never presented per request: it
 // signs in (AuthController) and the session (SessionStore) carries the requests after that. (Hashes made
@@ -182,11 +241,16 @@ public sealed class FileServerOptions
 // (see ApiTokens), generated by the Server and shown once; only its SHA-256 is kept here, since a random
 // 256-bit secret needs no slow hash and nothing ever has to read it back. It can expire and be rotated, and it
 // is refused at an Edge's or a package's own door (those need a Machine credential the Server can hand out).
+//
+// Client: a credential with no secret at all. Its holder (an Edge, or a package of an Edge, or an OAuth client) proves who it
+// is with a short-lived access token from the Server's own authorization server (see OAuth/); this record only says what
+// that identity may do (Scopes, Authorizations). Nothing is ever presented as its AccessKey.
 public enum CredentialKind
 {
     Machine,
     Human,
-    Token
+    Token,
+    Client
 }
 
 public sealed class CredentialOptions
@@ -199,10 +263,24 @@ public sealed class CredentialOptions
 
     public bool Enable { get; set; } = true;
 
-    // Named permission scopes (see OrbitMeshScope) - PAT-style. AuthorizationOptions (Messages/Groups/
-    // TelemetryItems rules) still applies underneath as a finer per-target filter once a scope already
-    // allows the action class.
+    // A built-in role (see OrbitMeshRole): a named set of scopes, resolved when a request is checked. Null means
+    // no role - the credential holds exactly the scopes listed below, as every credential did before roles.
+    public string? Role { get; set; }
+
+    // Named permission scopes (see OrbitMeshScope) - PAT-style. With a Role, these are the scopes held ON TOP of it.
+    // AuthorizationOptions (Messages/Groups/TelemetryItems rules) still applies underneath as a finer per-target
+    // filter once a scope already allows the action class.
     public List<string> Scopes { get; set; } = [];
+
+    // Scopes taken away from the Role (an Operator who may not purge telemetry, say). Wins over Role and Scopes.
+    public List<string> DeniedScopes { get; set; } = [];
+
+    // What the credential really holds: Role + Scopes - DeniedScopes. This, not Scopes, is what every check reads.
+    [JsonIgnore]
+    public IReadOnlyCollection<string> EffectiveScopes => OrbitMeshRole.Resolve(Role, Scopes, DeniedScopes);
+
+    public bool HasScope(string scope) =>
+        !DeniedScopes.Contains(scope) && (Scopes.Contains(scope) || OrbitMeshRole.ScopesOf(Role).Contains(scope));
 
     public AuthorizationOptions Authorizations { get; set; } = new();
 
@@ -281,6 +359,11 @@ public sealed class EdgeOptions
     // Set when this Edge is approved from the pending list (see IPendingEdgeRegistry) - null for a
     // hand-configured edge. Not enforced as a CheckAccess gate; AccessKey alone still gates access.
     public string? InstanceId { get; set; }
+
+    // The Edge's public key (a JSON Web Key, RSA), recorded when it was approved: the Edge proves who it is by signing an
+    // assertion with the private key it keeps (see OAuth/), so the Server holds nothing secret for it. Null for an Edge that
+    // still authenticates with the AccessKey of its Credential.
+    public string? PublicKey { get; set; }
 
     public List<PackageOptions> Packages { get; set; } = new();
 }

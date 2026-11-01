@@ -111,6 +111,7 @@ public static class OidcSetup
         var name = OidcRoleMapper.SessionNamePrefix + login;
         var (token, session) = sessions.Create(name, isFederated: true, groups, remoteIp?.ToString());
         context.Response.SetSessionCookie(token, session.AbsoluteExpiryUtc - DateTime.UtcNow);
+        context.Response.SetLoginCookie(token, session.AbsoluteExpiryUtc - DateTime.UtcNow);
         services.GetRequiredService<CredentialUsageTracker>().RecordUse(name);
         logger.LogInformation("{RemoteIp} signed in '{Name}' (single sign-on, groups: {Groups})", remoteIp, name.ForLog(), string.Join(", ", groups).ForLog());
 

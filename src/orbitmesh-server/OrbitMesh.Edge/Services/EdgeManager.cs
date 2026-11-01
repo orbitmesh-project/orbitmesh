@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using OrbitMesh.Deployment;
 using OrbitMesh.Edge.Configuration;
+using OrbitMesh.Edge.Security;
 using OrbitMesh.Edge.Utils;
 using OrbitMesh.Updating;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -44,6 +45,14 @@ public sealed class EdgeManager(IOptions<EdgeOptions> optionsAccessor, ILogger<E
     // Windows-only (see JobObject's own doc comment for why this is the real fix for orphaned package
     // processes) - null on other platforms, in which case PackageInstance just skips the assignment.
     private JobObject? _jobObject;
+
+    // Key-pair mode (no AccessKey configured): the Edge proves itself with its private key and connects with access tokens.
+    private bool _useKeyPair;
+    private EdgeIdentityKey? _key;
+    private EdgeTokenClient? _tokenClient;
+    private AccessTokenSession? _session;
+    private int _maintenanceStarted;
+    private volatile bool _connectionWanted;
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -93,12 +102,28 @@ public sealed class EdgeManager(IOptions<EdgeOptions> optionsAccessor, ILogger<E
             InstanceId = _instanceId
         };
 
+        _useKeyPair = string.IsNullOrEmpty(_options.OrbitMeshAccessKey);
+        if (_useKeyPair)
+        {
+            _key = EdgeIdentityKey.GetOrCreate(_workingDirectory);
+            _tokenClient = new EdgeTokenClient(httpClientFactory.CreateClient(nameof(EdgeManager)), _options.OrbitMeshServerUri, _edgeName, _key);
+            _session = new AccessTokenSession(ct => _tokenClient.GetEdgeTokenAsync(ct));
+        }
+
         _connection = new HubConnectionBuilder()
             .WithUrl($"{_options.OrbitMeshServerUri.TrimEnd('/')}/signalr/hubs/{OrbitMeshHubNames.Edge}", o =>
             {
                 o.Headers.Add(OrbitMeshHeaderNames.EdgeName, _edgeName);
                 o.Headers.Add(OrbitMeshHeaderNames.PackageName, OrbitMeshDefaultNames.EdgePackageName);
-                o.Headers.Add(OrbitMeshHeaderNames.AccessKey, _options.OrbitMeshAccessKey);
+                if (_useKeyPair)
+                {
+                    // Asked for again at every (re)connection, so it is always a token that is still good.
+                    o.AccessTokenProvider = async () => (await _session!.GetAsync()).Value;
+                }
+                else
+                {
+                    o.Headers.Add(OrbitMeshHeaderNames.AccessKey, _options.OrbitMeshAccessKey);
+                }
                 o.Headers.Add(OrbitMeshHeaderNames.InstanceId, _instanceId);
             })
             .WithOrbitMeshDefaults()
@@ -160,6 +185,7 @@ public sealed class EdgeManager(IOptions<EdgeOptions> optionsAccessor, ILogger<E
             await _connection!.StartAsync(cancellationToken);
             if (await RegisterAsync())
             {
+                StartConnectionMaintenance();
                 return true;
             }
         }
@@ -183,7 +209,7 @@ public sealed class EdgeManager(IOptions<EdgeOptions> optionsAccessor, ILogger<E
     {
         var client = httpClientFactory.CreateClient(nameof(EdgeManager));
         var baseUri = _options.OrbitMeshServerUri.TrimEnd('/');
-        var request = new EnrollRequest(_description.EdgeName, _description.InstanceId, _description.MachineName, _description.OSVersion, _description.OSCaption, _description.Platform);
+        var request = new EnrollRequest(_description.EdgeName, _description.InstanceId, _description.MachineName, _description.OSVersion, _description.OSCaption, _description.Platform, _key?.PublicJwk);
         var secret = EnrollSecretProvider.GetOrCreate(_workingDirectory);
         var enrolled = false;
         string? lastLoggedStatus = null;
@@ -243,6 +269,22 @@ public sealed class EdgeManager(IOptions<EdgeOptions> optionsAccessor, ILogger<E
                     lastLoggedStatus = response?.Status;
                 }
 
+                // Approved with a public key: nothing to store but, if the admin chose another name, that name. The Server has
+                // already recorded the key, so the Edge connects as soon as its authorization server knows it.
+                if (_useKeyPair && response?.Status == EnrollmentStatus.Approved)
+                {
+                    if (!string.IsNullOrEmpty(response.EdgeName) && response.EdgeName != _edgeName)
+                    {
+                        await HandleApprovedEdgeNameAsync(response.EdgeName);
+                        return;
+                    }
+                    if (await TryConnectAsync(cancellationToken))
+                    {
+                        logger.LogInformation("Approved and connected to the OrbitMesh server.");
+                        return;
+                    }
+                }
+
                 var alreadyApplied = false;
                 if (response is { Status: EnrollmentStatus.Approved, AccessKey: { Length: > 0 } accessKey })
                 {
@@ -298,6 +340,7 @@ public sealed class EdgeManager(IOptions<EdgeOptions> optionsAccessor, ILogger<E
 
     public async Task StopAsync()
     {
+        _connectionWanted = false;
         _cts?.Cancel();
         // Belt-and-suspenders alongside the job object: on a graceful shutdown this stops packages
         // cleanly (proper "Stopped" state, respecting ShutdownPackageTimeoutMs) rather than waiting on
@@ -370,6 +413,43 @@ public sealed class EdgeManager(IOptions<EdgeOptions> optionsAccessor, ILogger<E
             edgeSection["EdgeName"] = approvedEdgeName;
         }
         File.WriteAllText(path, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    // Keeps a connection that was established alive: renews the access token on the open connection, and connects again whenever
+    // the Server closes it (its token ended, or it was cut off in the configuration) - forever, with a growing pause.
+    private void StartConnectionMaintenance()
+    {
+        if (Interlocked.Exchange(ref _maintenanceStarted, 1) != 0 || _connection == null)
+        {
+            return;
+        }
+        _connectionWanted = true;
+        _connection.ReconnectWhenClosed(() => _connectionWanted && _cts is { IsCancellationRequested: false }, TimeSpan.FromSeconds(3), RegisterAsync,
+            (message, ex) => logger.LogWarning(ex, "{Message}", message));
+        if (_session != null)
+        {
+            _ = _connection.KeepTokenFreshAsync(_session, (message, ex) => logger.LogWarning(ex, "{Message}", message), _cts!.Token);
+        }
+    }
+
+    // Fired when this Edge, enrolled with a public key, was approved under another name than the one it declared.
+    private async Task HandleApprovedEdgeNameAsync(string approvedEdgeName)
+    {
+        try
+        {
+            var path = Path.Combine(_workingDirectory, "appsettings.json");
+            var root = JsonNode.Parse(File.ReadAllText(path)) ?? throw new InvalidOperationException($"{path} is empty or not valid JSON.");
+            var edgeSection = root["Edge"] as JsonObject ?? throw new InvalidOperationException($"{path} has no \"Edge\" section to update.");
+            edgeSection["EdgeName"] = approvedEdgeName;
+            File.WriteAllText(path, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Approved as '{Name}' but couldn't save that name to appsettings.json - set Edge:EdgeName by hand.", approvedEdgeName);
+            return;
+        }
+        logger.LogInformation("Approved by the server as '{Name}' - restarting to connect under that name.", approvedEdgeName);
+        await RestartSelfAsync();
     }
 
     private Task RestartSelfAsync()
@@ -537,7 +617,10 @@ public sealed class EdgeManager(IOptions<EdgeOptions> optionsAccessor, ILogger<E
                 }
                 else
                 {
-                    var instance = new PackageInstance(package, _options, _edgeName, Environment.ProcessId, httpClientFactory.CreateClient(nameof(EdgeManager)), logger, ReportPackageState, _jobObject);
+                    var instance = new PackageInstance(package, _options, _edgeName, Environment.ProcessId, httpClientFactory.CreateClient(nameof(EdgeManager)), logger, ReportPackageState, _jobObject,
+                        edgeAccessToken: _useKeyPair ? async ct => (await _session!.GetAsync(cancellationToken: ct)).Value : null,
+                        // A fresh Edge token as the subject of the exchange: one issued before the Edge was cut off and put back is no longer good for it.
+                        packageTokens: _useKeyPair ? async (name, ct) => await _tokenClient!.GetPackageTokensAsync((await _session!.GetAsync(forceNew: true, cancellationToken: ct)).Value, name, ct) : null);
                     _packages[package.Name] = instance;
                     if (package.AutoStart)
                     {

@@ -1,3 +1,4 @@
+using OrbitMesh.Server.OAuth;
 using OrbitMesh.Server.Services;
 using Microsoft.AspNetCore.SignalR;
 
@@ -16,17 +17,19 @@ public sealed class OrbitMeshHub(
     IHubContext<ConsumerHub> consumerHub,
     IHubContext<ControlHub> controlHub,
     SagaRegistry sagaRegistry,
+    OAuthConnectionLifetime lifetime,
     ILogger<OrbitMeshHub> logger) : Hub
 {
     // CheckAccess alone doesn't require any scope for this access type (see IOrbitMeshDirectory.CanAccess) -
     // PackageConnect is the coarse gate specific to this Hub, Authorizations stays the fine one underneath.
-    private bool HasScope(string scope) => directory.FindCredential(Context.GetAccessKey())?.Scopes.Contains(scope) == true;
+    private bool HasScope(string scope) => directory.FindCredential(Context.GetAccessKey())?.HasScope(scope) == true;
 
     public override async Task OnConnectedAsync()
     {
         // Who may connect (the credential of this package or of its Edge, holding package:connect) was decided when
         // the connection was negotiated - OrbitMeshPolicies.PackageHub, mapped in Program.cs.
         Context.CaptureConnectionMetadata();
+        lifetime.Track(Context);
         metrics.PackageConnected();
 
         var edgeName = Context.GetEdgeName()!;
@@ -53,8 +56,14 @@ public sealed class OrbitMeshHub(
         await base.OnConnectedAsync();
     }
 
+/// <summary>Renews the access token this connection came in with, on the open connection: the client calls it at about half
+    /// of the token's life with a fresh token for the same identity. Returns the new expiry (Unix seconds).</summary>
+    public long Reauthenticate(string accessToken) =>
+        lifetime.Renew(Context, accessToken) ?? throw new HubException("That token is not valid for this connection.");
+
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        lifetime.Untrack(Context.ConnectionId);
         var edgeName = Context.GetEdgeName();
         var packageName = Context.GetPackageName();
         if (edgeName != null && packageName != null && !edgeRegistry.IsConnected(edgeName))

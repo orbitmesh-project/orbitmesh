@@ -34,8 +34,8 @@ public sealed class SessionInfo
 /// holds one random opaque token in an HttpOnly cookie; this store keeps only its SHA-256, so a leaked
 /// sessions file can't be replayed. Unlike the AccessKey it replaces, a session expires on its own,
 /// is revoked by sign-out or a password change, and never travels in a URL.
-/// Sessions are persisted (keys/sessions.json) so a Server restart - e.g. a self-update - doesn't sign
-/// everybody out.
+/// Sessions are persisted (data/sessions.json, with the authorization server's own disposable state) so a
+/// Server restart - e.g. a self-update - doesn't sign everybody out. Losing the file only signs people in again.
 /// </summary>
 public sealed class SessionStore
 {
@@ -54,7 +54,7 @@ public sealed class SessionStore
     {
         this.options = options;
         this.logger = logger;
-        path = Path.Combine(environment.ContentRootPath, "keys", "sessions.json");
+        path = Path.Combine(environment.ContentRootPath, "data", "sessions.json");
         Load();
     }
 
@@ -122,6 +122,15 @@ public sealed class SessionStore
     public void Revoke(string? token)
     {
         if (!string.IsNullOrEmpty(token) && sessions.TryRemove(HashToken(token), out _))
+        {
+            dirty = true;
+            Flush();
+        }
+    }
+
+    public void RevokeById(string? id)
+    {
+        if (!string.IsNullOrEmpty(id) && sessions.TryRemove(id, out _))
         {
             dirty = true;
             Flush();

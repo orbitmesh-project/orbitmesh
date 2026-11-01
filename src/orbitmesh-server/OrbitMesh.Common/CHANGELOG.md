@@ -4,6 +4,26 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions match `<Versio
 `OrbitMesh.Common.csproj`, which is what gets published to
 [nuget.org](https://www.nuget.org/packages/OrbitMesh.Common).
 
+## [1.3.0]
+
+### Added
+
+- **Access tokens for packages.** An Edge that proves itself with a key pair starts a package with its token and refresh token
+  in the `ORBITMESH_PACKAGE_TOKENS` environment variable (never on the command line) and an empty AccessKey argument.
+  `PackageHost` renews the token itself (`PackageTokenClient`, the public client `orbitmesh-package`) and calls the
+  hub's `Reauthenticate` at about half of its life, so the connection is never cut for it. Packages started with an AccessKey
+  work as before.
+- `AccessToken`, `AccessTokenSession`, `PackageTokenBundle`, `PackageTokenClient`, `OrbitMeshClientIds`, and the
+  `HubConnectionTokenExtensions` (`KeepTokenFreshAsync`, `ReconnectWhenClosed`).
+- `EnrollRequest.PublicKey` (optional, last parameter).
+
+### Changed
+
+- **`PackageHost` reconnects for as long as it runs.** SignalR's automatic reconnect only covers a connection that was cut;
+  when the Server *closes* it (an access token that ended, an Edge removed from the configuration) the handler used to try
+  once and then stay disconnected for good. It now retries forever, with a pause that grows to a minute, and subscribes again
+  each time. A package whose refresh token is refused for good stops, so that its Edge starts it again with a new one.
+
 ## [1.2.7]
 
 ### Changed

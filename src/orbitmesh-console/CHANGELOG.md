@@ -3,6 +3,34 @@
 Format: [Keep a Changelog](https://keepachangelog.com/). Versions match the `VERSION` file at
 the root of this project, bumped by `cicd/release-static-site.ps1`.
 
+## [1.5.0]
+
+Needs Server 1.6.0 or later (the authorization server and roles); an older Server only works with the previous Console.
+
+### Added
+
+- **A role picker** when creating or editing a credential (Viewer, Operator, Administrator, or Custom for a plain list of scopes),
+  with the scope grid underneath: untick a scope to take it off the role, tick one to add it. The list shows the role and what was
+  changed on top of it. Single-sign-on mappings pick a role the same way, instead of "Administrator / Read-only". Needs the
+  Server that introduces roles.
+
+### Changed
+
+- **Signing in goes through the Server's own sign-in page** (standard authorization-code flow with PKCE, `oidc-client-ts` vendored
+  under `Libs/`). The Console no longer shows a password form or holds a session cookie: it keeps a short access token and a
+  rotating refresh token **in the page's memory only**, sends the token as `Authorization: Bearer` on REST and SignalR, renews it in
+  the background and hands the new one to the open hub connections. A reload repeats the trip, which the Server answers at once
+  while its own sign-in is valid. The very first administrator is still created from the Console's login page.
+- A Console hosted apart from the Server: put `config.json` next to `index.html` (`{ "serverUri": "https://orbitmesh.example.com" }`)
+  and list its address in the Server's `AllowedOrigins` and `Auth:OAuth:ConsoleRedirectUris`.
+- Signing out also ends the access token on the Server.
+
+### Added
+
+- **Authorize a device** on the Credentials page: type the code a kiosk shows to approve it (device authorization flow).
+- The pending Edges list marks an Edge that enrolled with a public key, and approving it no longer shows an access key to copy
+  (there is none).
+
 ## [1.4.0]
 
 Needs a Server with API tokens (see the Server changelog); the rest of the Console is unchanged.

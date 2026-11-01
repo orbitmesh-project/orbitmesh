@@ -3,10 +3,20 @@
 
 let urlBase = null;
 let defaultHeaders = {};
+let tokenProvider = () => null;
 
-// No credential travels in these headers: the request is authenticated by the HttpOnly session cookie the
-// browser attaches on its own. EdgeName/PackageName are still required - for unsafe methods the server
-// insists on EdgeName being a real header, which a page on another origin can't set (CSRF protection).
+// The access token the person signed in with (see oidc.js), read at each call so a renewed one is used at once.
+export function setTokenProvider(provider) {
+    tokenProvider = provider;
+}
+
+// The headers of a call: EdgeName/PackageName name the door, and the token (when there is one) says who is calling.
+// Nothing here is a cookie, so a page on another origin can't make this Console's browser call the API on its own.
+function withToken(headers) {
+    const token = tokenProvider();
+    return token ? { ...headers, Authorization: "Bearer " + token } : headers;
+}
+
 export function initializeClient(serverUri, friendlyName) {
     urlBase = serverUri.replace(/\/+$/, "") + "/rest/management/";
     defaultHeaders = { EdgeName: "Management", PackageName: friendlyName };
@@ -40,7 +50,7 @@ async function request(method, httpMethod, parameters, body) {
     const hasBody = body !== undefined;
     const response = await fetch(buildUrl(method, parameters), {
         method: httpMethod,
-        headers: hasBody ? { ...defaultHeaders, "Content-Type": "application/json" } : defaultHeaders,
+        headers: withToken(hasBody ? { ...defaultHeaders, "Content-Type": "application/json" } : defaultHeaders),
         body: hasBody ? JSON.stringify(body) : undefined
     });
     if (!response.ok) {
@@ -143,18 +153,38 @@ export async function createAdminAccount(serverUri, name, password) {
     }
 }
 
+// Approves the code a screen with no keyboard (the kiosk) is showing - the device authorization flow (RFC 8628). The screen
+// then acts with the scopes of its OAuth client (OrbitMesh:Auth:OAuth:Clients), not with this administrator's.
+export async function approveDevice(userCode) {
+    const response = await fetch(urlBase.replace(/rest\/management\/$/, "connect/verify"), {
+        method: "POST",
+        headers: withToken({ ...defaultHeaders, "Content-Type": "application/x-www-form-urlencoded" }),
+        body: new URLSearchParams({ user_code: userCode })
+    });
+    if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        if ((response.status === 401 || response.status === 403) && unauthorizedHandler) {
+            unauthorizedHandler();
+        }
+        throw new ManagementApiError(response.status, text);
+    }
+}
+
 // Credentials
 export const getCredentials = (includeAccessKeys) => get("credentials", { includeAccessKeys: !!includeAccessKeys });
 // accessKey is a Machine credential's key, or - for a Human one - the password as typed (the server only
 // ever stores a salted hash of it). "" means "leave the stored secret alone" (role/enable-only edit) - the
 // server preserves the existing one in that case, see ManagementController.InsertOrUpdateCredential. scopes is an array of
 // OrbitMeshScope strings (see Pages/Credentials.js's scope matrix).
-export const upsertCredential = (name, accessKey, kind, enable, scopes, expiresUtc) =>
-    post("credentials", { Name: name, AccessKey: accessKey || "", Kind: kind, Enable: enable, Scopes: scopes || [], ExpiresUtc: expiresUtc || null });
+// role is a built-in role (see getRoles) or null; scopes are then the ones held on top of it, deniedScopes the ones taken away from it.
+export const upsertCredential = (name, accessKey, kind, enable, scopes, expiresUtc, role, deniedScopes) =>
+    post("credentials", { Name: name, AccessKey: accessKey || "", Kind: kind, Enable: enable, Role: role || null, Scopes: scopes || [], DeniedScopes: deniedScopes || [], ExpiresUtc: expiresUtc || null });
+// The built-in roles: [{ Name, Scopes, ForPeople }].
+export const getRoles = () => get("roles");
 // An API token is made by the Server, which answers with the token itself - the only time it is ever visible:
 // { Name, TokenId, Token, ExpiresUtc }. expiresUtc is an ISO date or null for "never".
-export const createToken = (name, scopes, expiresUtc, enable) =>
-    post("credentials/tokens", { Name: name, Scopes: scopes || [], ExpiresUtc: expiresUtc || null, Enable: enable !== false });
+export const createToken = (name, scopes, expiresUtc, enable, role, deniedScopes) =>
+    post("credentials/tokens", { Name: name, Scopes: scopes || [], ExpiresUtc: expiresUtc || null, Enable: enable !== false, Role: role || null, DeniedScopes: deniedScopes || [] });
 // Replaces the token's secret (and id) and answers with the new one, once; the old one stops working.
 export const rotateToken = (name) => post(`credentials/${enc(name)}/rotate`);
 export const removeCredential = (name) => del(`credentials/${enc(name)}`);
@@ -175,7 +205,7 @@ export const checkNuGetUpdates = () => get("packages/nuget/check-updates");
 export async function uploadPackage(file) {
     const formData = new FormData();
     formData.append("file", file);
-    const response = await fetch(buildUrl("upload-package"), { method: "POST", headers: defaultHeaders, body: formData });
+    const response = await fetch(buildUrl("upload-package"), { method: "POST", headers: withToken(defaultHeaders), body: formData });
     if (!response.ok) {
         if ((response.status === 401 || response.status === 403) && unauthorizedHandler) {
             unauthorizedHandler();
@@ -183,7 +213,6 @@ export async function uploadPackage(file) {
         throw new ManagementApiError(response.status, await response.text().catch(() => ""));
     }
 }
-export const getPackageIconUri = (packageName) => buildUrl(`packages/${enc(packageName)}/icon`, { ...defaultHeaders });
 export const getSettingXsdSchema = (packageName, settingName) => get(`packages/${enc(packageName)}/settings/${enc(settingName)}/xsd`);
 
 // Self-update

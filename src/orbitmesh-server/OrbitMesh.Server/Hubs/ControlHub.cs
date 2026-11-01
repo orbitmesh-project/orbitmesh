@@ -1,4 +1,5 @@
 using OrbitMesh.Server.Models;
+using OrbitMesh.Server.OAuth;
 using OrbitMesh.Server.Services;
 using Microsoft.AspNetCore.SignalR;
 
@@ -13,6 +14,7 @@ public sealed class ControlHub(
     IHubContext<EdgeHub> edgeHub,
     IHubContext<OrbitMeshHub> orbitmeshHub,
     OrbitMeshLogService packageLog,
+    OAuthConnectionLifetime lifetime,
     ILogger<ControlHub> logger) : Hub
 {
     public const string LogsGroup = "ControlLogs";
@@ -25,15 +27,28 @@ public sealed class ControlHub(
     public override Task OnConnectedAsync()
     {
         Context.CaptureConnectionMetadata();
+        lifetime.Track(Context);
         return base.OnConnectedAsync();
     }
+
+    public override Task OnDisconnectedAsync(Exception? exception)
+    {
+        lifetime.Untrack(Context.ConnectionId);
+        return base.OnDisconnectedAsync(exception);
+    }
+
+    /// <summary>Renews the access token this connection came in with, on the open connection: the client calls it at about half
+    /// of the token's life with a fresh token for the same identity. Returns the new expiry (Unix seconds).</summary>
+    public long Reauthenticate(string accessToken) =>
+        lifetime.Renew(Context, accessToken) ?? throw new HubException("That token is not valid for this connection.");
+
 
     // The connection-level gate above only checks that the credential holds SOME scope at all (see
     // IOrbitMeshDirectory.CanAccess) - it's what actually enables a safe read-only account (e.g. a public
     // demo with only *:read scopes): every mutating method here re-checks its own specific scope, so a
     // read-only credential can hold a live ControlHub connection and receive updates but every
     // control/write call below still rejects it.
-    private bool HasScope(params string[] anyOf) => directory.FindCredential(Context.GetAccessKey())?.Scopes.Any(anyOf.Contains) == true;
+    private bool HasScope(params string[] anyOf) => directory.FindCredential(Context.GetAccessKey())?.EffectiveScopes.Any(anyOf.Contains) == true;
 
     private void RequireScope(params string[] anyOf)
     {

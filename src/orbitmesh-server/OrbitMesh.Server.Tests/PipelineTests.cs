@@ -34,6 +34,10 @@ public sealed class PipelineTests(ServerFixture server) : IClassFixture<ServerFi
                 !pattern.StartsWith("rest/auth/", StringComparison.OrdinalIgnoreCase)                // sign-in, sign-out, who am I, single sign-on
                 && !pattern.StartsWith("rest/enroll", StringComparison.OrdinalIgnoreCase)            // an Edge asking to be approved
                 && !pattern.StartsWith("rest/management/setup/", StringComparison.OrdinalIgnoreCase) // first run, closes itself
+                && !pattern.Equals("connect/token", StringComparison.OrdinalIgnoreCase)              // where a caller obtains an access token
+                && !pattern.Equals("connect/authorize", StringComparison.OrdinalIgnoreCase)          // where the Console sends a browser to sign in
+                && !pattern.Equals("connect/login", StringComparison.OrdinalIgnoreCase)                      // the Server's sign-in page...
+                && !pattern.Equals("connect/login.js", StringComparison.OrdinalIgnoreCase)                   // ...and its script
                 && !pattern.Equals("metrics", StringComparison.OrdinalIgnoreCase)                    // Prometheus
                 && !pattern.Equals("openapi/{documentName}.json", StringComparison.OrdinalIgnoreCase)
                 && !pattern.Contains("{*path:nonfile}", StringComparison.Ordinal))                   // a static site's SPA fallback

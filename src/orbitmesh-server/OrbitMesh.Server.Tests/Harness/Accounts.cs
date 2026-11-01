@@ -8,7 +8,7 @@ namespace OrbitMesh.Server.Tests.Harness;
 
 public sealed record MachineAccount(string Name, string Key, string[] Scopes, bool Enable = true, JsonObject? Authorizations = null);
 
-public sealed record HumanAccount(string Name, string Password, string[] Scopes, bool Enable = true, bool LegacyHash = false);
+public sealed record HumanAccount(string Name, string Password, string[] Scopes, bool Enable = true, bool LegacyHash = false, string? Role = null, string[]? DeniedScopes = null);
 
 /// <summary>The identities every test server starts with, and the configuration file that declares them. The
 /// names say what each one is for; the secrets are test values that exist nowhere else.</summary>
@@ -78,10 +78,17 @@ public static class Accounts
     public static readonly HumanAccount EditMe = new("victim-edit", "Victim-Passw0rd-3", [OrbitMeshScope.EdgesRead]);
     public static readonly HumanAccount Manager = new("manager", "Manager-Passw0rd-1", [OrbitMeshScope.CredentialsRead, OrbitMeshScope.CredentialsManage, OrbitMeshScope.EdgesRead]);
 
+    // Accounts that hold a built-in role (OrbitMeshRole) instead of a list of scopes.
+    public static readonly HumanAccount RoleViewer = new("role-viewer", "RoleViewer-Passw0rd-1", [], Role: OrbitMeshRole.Viewer);
+    public static readonly HumanAccount RoleOperator = new("role-operator", "RoleOperator-Passw0rd-1", [], Role: OrbitMeshRole.Operator);
+    // Operator, plus the right to read credentials, minus purging telemetry.
+    public static readonly HumanAccount RoleTuned = new("role-tuned", "RoleTuned-Passw0rd-1", [OrbitMeshScope.CredentialsRead],
+        Role: OrbitMeshRole.Operator, DeniedScopes: [OrbitMeshScope.TelemetryPurge]);
+
     public static readonly MachineAccount[] AllMachines =
         [MachineAll, MachineRead, MachineNoScope, MachineDisabled, OnlyConfigRead, OnlyCredentialsRead, OnlyEdgesRead, EdgeA, EdgeB, RulesClosed, RulesOpen];
 
-    public static readonly HumanAccount[] AllHumans = [Admin, Viewer, NoScopes, Disabled, Legacy, ConfigWriter, DisableMe, ResetMe, EditMe, Manager];
+    public static readonly HumanAccount[] AllHumans = [Admin, Viewer, NoScopes, Disabled, Legacy, ConfigWriter, DisableMe, ResetMe, EditMe, Manager, RoleViewer, RoleOperator, RoleTuned];
 
     // Single sign-on groups mapped in the default configuration.
     public const string AdminGroup = "ops-admins";
@@ -94,7 +101,7 @@ public static class Accounts
 
     public const string OidcClientSecret = "super-secret-client-secret";
 
-    // PBKDF2 at 600,000 iterations is deliberately slow; hash each test password once per process.
+    // The password hash is deliberately slow; hash each test password once per process.
     private static readonly Dictionary<string, Lazy<string>> PasswordHashes = AllHumans
         .ToDictionary(h => h.Name, h => new Lazy<string>(() => PasswordHasher.Hash(h.Password)));
 
@@ -120,7 +127,16 @@ public static class Accounts
         foreach (var h in AllHumans)
         {
             var stored = h.LegacyHash ? LegacyHashes[h.Name].Value : PasswordHashes[h.Name].Value;
-            credentials.Add(Credential(h.Name, stored, "Human", h.Enable, h.Scopes));
+            var human = Credential(h.Name, stored, "Human", h.Enable, h.Scopes);
+            if (h.Role != null)
+            {
+                human["role"] = h.Role;
+            }
+            if (h.DeniedScopes != null)
+            {
+                human["deniedScopes"] = new JsonArray(h.DeniedScopes.Select(s => (JsonNode)JsonValue.Create(s)!).ToArray());
+            }
+            credentials.Add(human);
         }
 
         var orbitmesh = new JsonObject

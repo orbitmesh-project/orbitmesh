@@ -5,18 +5,24 @@
 import * as signalrClient from "./signalr-client.js";
 import * as managementApi from "./management-api.js";
 import { fetchSession, logout as endSession } from "./auth.js";
+import * as oidc from "./oidc.js";
 
 const { reactive } = Vue;
 
 function createStore() {
     const store = reactive({
         connectionState: "Disconnected",
+        // Where the Server is: this page's own origin unless config.json says the Console is hosted apart from it (see app.js).
         orbitmeshServerUri: window.location.origin,
-        // The signed-in session lives in an HttpOnly cookie the page can't see: who it is and what it may
-        // do come from the server (restoreSession / signIn), never from anything stored in the browser.
+        // The access token the person signed in with lives in this page's memory only (see oidc.js): who they are and
+        // what they may do come from the server (restoreSession / signIn), never from anything stored in the browser.
         username: "",
         scopes: [],
         isLoggedIn: false,
+        // The sign-in page sends the browser to the Server by itself, unless the person just signed out (or a sign-in just
+        // failed): then it waits for a click, so the Console doesn't bounce back and forth.
+        autoSignIn: true,
+        loginError: null,
 
         edges: {},
         packages: {},
@@ -328,11 +334,25 @@ function createStore() {
         });
     }
 
+    let renewalWired = false;
+
     function connect() {
         const friendlyName = "ControlCenter:" + store.username;
-        store.consumer = signalrClient.createOrbitMeshConsumer(store.orbitmeshServerUri, null, friendlyName);
-        store.controller = signalrClient.createOrbitMeshController(store.orbitmeshServerUri, null, friendlyName);
+        const tokenFactory = () => oidc.accessToken();
+        store.consumer = signalrClient.createOrbitMeshConsumer(store.orbitmeshServerUri, null, friendlyName, tokenFactory);
+        store.controller = signalrClient.createOrbitMeshController(store.orbitmeshServerUri, null, friendlyName, tokenFactory);
         managementApi.initializeClient(store.orbitmeshServerUri, friendlyName);
+        managementApi.setTokenProvider(tokenFactory);
+
+        // The access token is renewed in the background; the open connections are handed the new one before the old one ends.
+        if (!renewalWired) {
+            renewalWired = true;
+            oidc.onTokenRenewed((token) => {
+                for (const proxy of [store.consumer, store.controller]) {
+                    proxy?.connection.reauthenticate(token).catch(() => {});
+                }
+            });
+        }
 
         wireControllerEvents();
         wireConnectionState();
@@ -350,9 +370,10 @@ function createStore() {
         if (store.consumer) {
             store.consumer.connection.stop();
         }
-        // Ends the session server-side too (and drops the cookie) - not awaited: the page is moving to
-        // the sign-in form either way, and an unreachable server just lets the session idle out.
+        // Ends the session server-side too (and with it the access token) - not awaited: the page is moving to
+        // the sign-in page either way, and an unreachable server just lets the session idle out.
         endSession(store.orbitmeshServerUri);
+        store.autoSignIn = false;
         store.isLoggedIn = false;
         store.username = "";
         store.scopes = [];

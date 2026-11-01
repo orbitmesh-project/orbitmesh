@@ -1,4 +1,5 @@
 using OrbitMesh.Server.Models;
+using OrbitMesh.Server.OAuth;
 using OrbitMesh.Server.Services;
 using Microsoft.AspNetCore.SignalR;
 
@@ -13,19 +14,21 @@ public sealed class EdgeHub(
     OrbitMeshMetrics metrics,
     OrbitMeshLogService packageLog,
     IHubContext<ControlHub> controlHub,
+    OAuthConnectionLifetime lifetime,
     ILogger<EdgeHub> logger) : Hub
 {
     // CheckAccess alone doesn't require any scope for this access type (see IOrbitMeshDirectory.CanAccess) -
     // EdgeConnect is the coarse gate specific to this Hub, Authorizations stays the fine one underneath.
     private bool IsAuthorized() =>
         directory.CheckAccess(Context.GetEdgeName(), Context.GetPackageName(), Context.GetAccessKey(), OrbitMeshAccessType.OrbitMesh)
-        && directory.FindCredential(Context.GetAccessKey())?.Scopes.Contains(OrbitMeshScope.EdgeConnect) == true;
+        && directory.FindCredential(Context.GetAccessKey())?.HasScope(OrbitMeshScope.EdgeConnect) == true;
 
     public override async Task OnConnectedAsync()
     {
         // Who may connect (the credential assigned to this Edge, holding edge:connect) was decided when the connection was
         // negotiated - OrbitMeshPolicies.EdgeHub, mapped in Program.cs.
         Context.CaptureConnectionMetadata();
+        lifetime.Track(Context);
 
         // Picked up its approved key and reconnected for real - drop the plaintext key still held
         // for pickup. Only when the InstanceId is the one configured for THIS Edge name: the
@@ -45,8 +48,14 @@ public sealed class EdgeHub(
         await base.OnConnectedAsync();
     }
 
+/// <summary>Renews the access token this connection came in with, on the open connection: the client calls it at about half
+    /// of the token's life with a fresh token for the same identity. Returns the new expiry (Unix seconds).</summary>
+    public long Reauthenticate(string accessToken) =>
+        lifetime.Renew(Context, accessToken) ?? throw new HubException("That token is not valid for this connection.");
+
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        lifetime.Untrack(Context.ConnectionId);
         var edgeName = Context.GetEdgeName();
         edgeRegistry.Disconnect(Context.ConnectionId);
         metrics.SetEdgesConnected(edgeRegistry.Edges.Count(s => s.Value.IsConnected));

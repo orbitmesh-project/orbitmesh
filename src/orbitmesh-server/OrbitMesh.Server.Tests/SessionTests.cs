@@ -50,7 +50,7 @@ public sealed class SessionTests(ServerFixture server) : IClassFixture<ServerFix
     {
         var api = server.CreateApi();
         var token = await api.SignInAsync(Accounts.Viewer.Name, Accounts.Viewer.Password);
-        var stored = await File.ReadAllTextAsync(Path.Combine(server.ContentRoot, "keys", "sessions.json"));
+        var stored = await File.ReadAllTextAsync(Path.Combine(server.ContentRoot, "data", "sessions.json"));
 
         Assert.DoesNotContain(token, stored, StringComparison.Ordinal);
         Assert.Contains(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))), stored, StringComparison.OrdinalIgnoreCase);

@@ -117,7 +117,7 @@ public sealed class ScheduledTaskRunner(
             logger.LogWarning("Scheduled task '{Name}': credential '{Credential}' doesn't exist or is disabled - message not sent.", task.Name, task.Credential);
             return;
         }
-        if (!credential.Scopes.Contains(OrbitMeshScope.MessagesExecute))
+        if (!credential.HasScope(OrbitMeshScope.MessagesExecute))
         {
             logger.LogWarning("Scheduled task '{Name}': credential '{Credential}' is missing the 'messages:execute' scope - message not sent.", task.Name, task.Credential);
             return;

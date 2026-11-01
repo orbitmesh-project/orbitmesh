@@ -28,6 +28,7 @@ public static class PackageHost
 
     private static Type? _packageType;
     private static HubConnection? _connection;
+    private static CancellationTokenSource? _renewal;
     private static bool _handlersRegistered;
 
     /// <summary>The running <see cref="IPackage"/> instance, or null before <see cref="Start(Type,string[])"/>/after <see cref="Shutdown"/>.</summary>
@@ -155,7 +156,9 @@ public static class PackageHost
                     AttachToParent(parentProcessId.Value);
                 }
 
-                await ConnectAsync(orbitmeshUri, edgeName, packageName, accessKey, cancellationToken);
+                // Started by an Edge that proves itself with a key pair: it hands over an access token (and the refresh token this
+                // package renews it with) in the environment, instead of an AccessKey on the command line.
+                await ConnectAsync(orbitmeshUri, edgeName, packageName, accessKey, PackageTokenBundle.FromEnvironment(), cancellationToken);
             }
             else
             {
@@ -180,9 +183,10 @@ public static class PackageHost
         }
     }
 
-    private static async Task ConnectAsync(string orbitmeshUri, string edgeName, string packageName, string? accessKey, CancellationToken cancellationToken)
+    private static async Task ConnectAsync(string orbitmeshUri, string edgeName, string packageName, string? accessKey, PackageTokenBundle? tokens, CancellationToken cancellationToken)
     {
         IDictionary<string, string>? connectionHeaders = null;
+        var tokenClient = string.IsNullOrEmpty(accessKey) && tokens != null ? new PackageTokenClient(new HttpClient(), orbitmeshUri, tokens) : null;
         _connection = new HubConnectionBuilder()
             .WithUrl($"{orbitmeshUri.TrimEnd('/')}/signalr/hubs/{OrbitMeshHubNames.OrbitMesh}", options =>
             {
@@ -196,7 +200,26 @@ public static class PackageHost
                 // reads this same live dictionary, so OrbitMeshHub knows not to purge telemetry for
                 // what is, from the server's perspective, the same logical session resuming.
                 options.Headers.Add(OrbitMeshHeaderNames.IsReconnection, bool.FalseString);
-                if (!string.IsNullOrEmpty(accessKey))
+                if (tokenClient != null)
+                {
+                    // Asked for again at every (re)connection, so it is always a token that is still good.
+                    options.AccessTokenProvider = async () =>
+                    {
+                        try
+                        {
+                            return (await tokenClient.Session.GetAsync()).Value;
+                        }
+                        catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+                        {
+                            // The refresh token is refused for good (the token database was lost, or its Edge was removed and put back):
+                            // retrying can never work. Stop, so that the Edge starts this package again with a new one.
+                            WriteError("The Server no longer accepts this package's refresh token - stopping so that its Edge starts it again with a new one.");
+                            Shutdown();
+                            throw;
+                        }
+                    };
+                }
+                else if (!string.IsNullOrEmpty(accessKey))
                 {
                     options.Headers.Add(OrbitMeshHeaderNames.AccessKey, accessKey);
                 }
@@ -220,24 +243,40 @@ public static class PackageHost
             ConnectionStateChanged?.Invoke(null, EventArgs.Empty);
             return Task.CompletedTask;
         };
-        _connection.Closed += async ex =>
+        _connection.Closed += _ =>
         {
             IsConnected = false;
             ConnectionStateChanged?.Invoke(null, EventArgs.Empty);
             if (AutoReconnect && IsRunning)
             {
                 WriteLog(LogLevel.Warn, $"Disconnected from the hub! Trying to reconnect in {RetryConnectionIntervalMs / 1000} seconds ....", awaitCompletion: false, catchException: true);
-                await Task.Delay(RetryConnectionIntervalMs);
-                try
-                {
-                    await _connection.StartAsync();
-                }
-                catch (Exception reconnectEx)
-                {
-                    WriteError("Unable to reconnect : {0}", reconnectEx.Message);
-                }
             }
+            return Task.CompletedTask;
         };
+        // SignalR's automatic reconnect only covers a connection that was cut. One the Server closed (its access token ended, its
+        // Edge was cut off in the configuration) is a clean close: try again for as long as the package runs, with a growing pause,
+        // instead of giving up after one refusal.
+        _connection.ReconnectWhenClosed(
+            () => AutoReconnect && IsRunning,
+            TimeSpan.FromMilliseconds(RetryConnectionIntervalMs),
+            () =>
+            {
+                IsConnected = true;
+                OnConnectedOrReconnected();
+                ConnectionStateChanged?.Invoke(null, EventArgs.Empty);
+                return Task.CompletedTask;
+            },
+            (message, ex) =>
+            {
+                if (ex == null)
+                {
+                    WriteInfo("{0}", message);
+                }
+                else
+                {
+                    WriteError("{0} {1}", message, ex.Message);
+                }
+            });
 
         try
         {
@@ -248,12 +287,19 @@ public static class PackageHost
             // The Server refuses a caller when the connection is negotiated (it used to accept it and close it a moment
             // later). Say what that means, instead of leaving a bare "Response status code does not indicate success".
             throw new InvalidOperationException(
-                $"The OrbitMesh server refused the connection (HTTP {(int)ex.StatusCode}). Check the edge name, the package name and the access key this package was started with"
+                $"The OrbitMesh server refused the connection (HTTP {(int)ex.StatusCode}). Check the edge name, the package name and the access key (or access token) this package was started with"
                 + (ex.StatusCode == System.Net.HttpStatusCode.TooManyRequests ? ", and whether this address is locked out after too many failed attempts." : "."), ex);
         }
         IsConnected = true;
         connectionHeaders![OrbitMeshHeaderNames.IsReconnection] = bool.TrueString;
         OnConnectedOrReconnected();
+
+        if (tokenClient != null)
+        {
+            // The Server closes a connection whose access token ends: renew it on the open connection, at about half of its life.
+            _renewal = new CancellationTokenSource();
+            _ = _connection.KeepTokenFreshAsync(tokenClient.Session, (message, ex) => WriteWarn("{0} {1}", message, ex?.Message ?? string.Empty), _renewal.Token);
+        }
     }
 
     private static void OnConnectedOrReconnected()
@@ -850,6 +896,7 @@ public static class PackageHost
             return;
         }
         IsRunning = false;
+        _renewal?.Cancel();
         Package?.OnPreShutdown();
         if (_connection != null)
         {

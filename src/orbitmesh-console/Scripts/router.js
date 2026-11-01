@@ -17,6 +17,8 @@ const { createRouter, createWebHistory } = VueRouter;
 
 const routes = [
     { path: "/login", component: Login },
+    // The Server sends the browser back here after signing in; app.js has already handled it (and moved on) before the router starts.
+    { path: "/signin-callback", redirect: () => ({ path: "/", query: {} }) },
     { path: "/", component: Home },
     { path: "/console", component: ConsoleLog },
     { path: "/edges", component: Edges },
@@ -40,7 +42,8 @@ export const router = createRouter({
 
 router.beforeEach((to) => {
     if (to.path !== "/login" && !store.isLoggedIn) {
-        return "/login";
+        // Remember where the person was going: the sign-in brings them back to it.
+        return to.fullPath === "/" ? "/login" : { path: "/login", query: { next: to.fullPath } };
     }
     if (to.path === "/login" && store.isLoggedIn) {
         return "/";

@@ -13,8 +13,11 @@ public static class OidcRoleMapper
     public static List<string> ScopesFor(OidcOptions oidc, IEnumerable<string> groups)
     {
         var memberOf = groups.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return Expand(oidc.RoleMappings.Where(m => memberOf.Contains(m.Group)).SelectMany(m => m.Scopes));
+        return Expand(oidc.RoleMappings.Where(m => memberOf.Contains(m.Group)).SelectMany(ScopesOf));
     }
+
+    /// <summary>What a mapping lists, before "*" is resolved: its role's scopes, then its own.</summary>
+    public static IEnumerable<string> ScopesOf(OidcRoleMapping mapping) => OrbitMeshRole.ScopesOf(mapping.Role).Concat(mapping.Scopes);
 
     /// <summary>Resolves "*" and drops anything that isn't a scope a person can hold: unknown names, and the
     /// Edge/package connection scopes (<see cref="OrbitMeshScope.MachineOnly"/>), which a signed-in person's

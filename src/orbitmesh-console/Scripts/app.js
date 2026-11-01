@@ -2,6 +2,7 @@ import { router } from "./router.js";
 import { store } from "./store.js";
 import * as managementApi from "./management-api.js";
 import { fetchSession } from "./auth.js";
+import * as oidc from "./oidc.js";
 import Toast from "./Toast.js";
 import ConfirmDialog from "./ConfirmDialog.js";
 
@@ -110,11 +111,37 @@ const App = {
 
 const app = createApp(App);
 
-// A page reload with a still-valid session should reconnect automatically instead of bouncing through
-// the sign-in form again. The session cookie is HttpOnly, so only the server can say whether there is one:
-// ask it before the router makes its first navigation (whose guard reads store.isLoggedIn), then open the
-// SignalR connections to match.
+// Where the Server is: this page's own origin, unless a config.json next to index.html says the Console is hosted apart from it
+// ({ "serverUri": "https://orbitmesh.example.com" }; that origin must list this one in its AllowedOrigins).
+async function loadServerUri() {
+    try {
+        const response = await fetch(router.options.history.base + "/config.json", { cache: "no-store" });
+        if (response.ok && (response.headers.get("content-type") || "").includes("json")) {
+            const config = await response.json();
+            if (typeof config.serverUri === "string" && /^https?:\/\//i.test(config.serverUri)) {
+                return config.serverUri.replace(/\/+$/, "");
+            }
+        }
+    } catch {
+        // No config.json (the usual case) or an unreadable one: the Server is where this page came from.
+    }
+    return window.location.origin;
+}
+
+// Signing in is a trip to the Server's own sign-in page and back (see oidc.js). On the way back the code is traded for a token
+// here, before the router makes its first navigation (whose guard reads store.isLoggedIn); a page reload makes the same trip, which
+// the Server answers at once while its own sign-in is still valid. Then the SignalR connections are opened to match.
+store.orbitmeshServerUri = await loadServerUri();
+oidc.configure(store.orbitmeshServerUri, router.options.history.base);
+const started = await oidc.startup();
+if (started.error) {
+    store.loginError = "Sign-in didn't complete" + (started.error.message ? ": " + started.error.message : ".");
+}
 await store.restoreSession();
+// Back from the Server's sign-in page: go where the person was heading (the router itself still thinks it is at the callback address).
+if (started.returnTo) {
+    await router.replace(started.returnTo);
+}
 
 app.use(router);
 app.mount("#app");
@@ -138,6 +165,9 @@ function forceLogout(message) {
 // scopes they don't hold). Ask the Server whether the session still exists, and only then sign out - the
 // refusal itself reaches the page that made the call, which shows it.
 managementApi.setUnauthorizedHandler(() => checkSessionStillValid());
+
+// The refresh token was refused (the session ended on the Server, the account was disabled...): nothing renews the token any more.
+oidc.onRenewalFailed(() => forceLogout("Your session has ended. Please sign in again."));
 
 // Every minute (and when the tab comes back to the foreground) ask the server whether the session is
 // still good. This both notices a session that was revoked, expired or lost in a server restart, and counts

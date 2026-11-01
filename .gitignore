@@ -37,3 +37,4 @@ cicd/build/
 .DS_Store
 Thumbs.db
 cicd/NuGet.Config
+docs/adr/*

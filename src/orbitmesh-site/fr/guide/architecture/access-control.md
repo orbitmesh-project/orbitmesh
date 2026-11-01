@@ -117,7 +117,7 @@ Quelques portes sont ouvertes **volontairement**, chacune bornée : `/rest/enrol
 | --- | --- | --- | --- | --- |
 | Pour | Edges et packages (le Server redonne leur clé quand il les lance) | Scripts, tableaux de bord, kiosques qui appellent les API de la Console | Une personne avec un compte local | Une personne connectée via Authelia |
 | Se prouve avec | Son AccessKey, à chaque requête ou connexion | Son token `omk_<id>_<secret>`, en guise d'AccessKey | Un mot de passe, une fois - puis une session | Le fournisseur d'identité, une fois - puis une session |
-| Stocké sous forme | AES-256-GCM dans `appsettings.json` ; la clé est dans `keys/` | Seulement un hash SHA-256 - le token lui-même est irrécupérable | Un hash PBKDF2 salé | Rien - ses groupes arrivent avec la connexion |
+| Stocké sous forme | AES-256-GCM dans `appsettings.json` ; la clé est dans `keys/` | Seulement un hash SHA-256 - le token lui-même est irrécupérable | Un hash Argon2id salé | Rien - ses groupes arrivent avec la connexion |
 | Dure | Jusqu'à réinitialisation, désactivation ou suppression | Jusqu'à son expiration (facultative), ou désactivation, rotation, suppression | Session : 30 min d'inactivité, 24 h au plus | Idem |
 | Ses droits viennent de | `scopes` + `authorizations` de l'identifiant | Idem | Idem, lus à chaud | `roleMappings` de ses groupes ; pas de règles par cible |
 | Apparaît dans l'audit sous | Le nom de l'identifiant | Le nom de l'identifiant | Le nom de l'identifiant | `oidc:<login>` |
@@ -142,6 +142,52 @@ curl -H "Authorization: Bearer omk_…" https://orbitmesh.example.com/rest/manag
 Un appelant qui présente une clé sans nommer ni `EdgeName` ni `PackageName` est jugé à la porte de l'endpoint qu'il appelle (`/rest/management`, `/rest/controller` ou `/rest/consumer`) - il aurait pu nommer lui-même cette porte, donc rien n'est élargi. Les Edges et les packages se nomment toujours (de quel Edge est-ce la porte ?), et une session de navigateur continue d'envoyer ses en-têtes d'identité. Les anciennes formes fonctionnent toujours : l'en-tête ou la chaîne de requête `AccessKey`, avec `EdgeName` et `PackageName` ; si une `AccessKey` et un jeton bearer sont envoyés ensemble, c'est l'`AccessKey` qui est utilisée. Sur l'URL d'un hub SignalR, le paramètre `access_token` que SignalR envoie quand un transport ne peut pas poser d'en-têtes est aussi accepté - mais pas sur les URLs REST, où une clé finirait dans les journaux.
 
 Les clés Machine existantes continuent de fonctionner ; rien n'est migré.
+
+## Jetons d'accès (OAuth)
+
+À côté des clés ci-dessus, le Server est son propre serveur d'autorisation (OAuth 2.1 / OpenID Connect). Un appelant obtient un
+jeton d'accès court (un JWT, dix minutes par défaut) auprès de `/connect/token` et l'envoie en `Authorization: Bearer <jeton>` là
+où il enverrait une clé. Le jeton dit qui est l'appelant ; ce qu'il peut faire reste la credential que la configuration lui
+attribue.
+
+| Qui | Comment il obtient un jeton | Ce que le Server conserve |
+| --- | --- | --- |
+| **Un Edge** | Signe une courte assertion avec sa clé privée (`private_key_jwt`). Il crée sa paire de clés au premier démarrage et est approuvé depuis la Console comme tout nouvel Edge. | `Edges[].PublicKey` - rien qui permette de se faire passer pour l'Edge |
+| **Un package** | Son Edge obtient le jeton pour lui (échange de jeton) et le lui remet dans l'environnement ; le package le renouvelle avec un jeton de renouvellement rotatif | Rien dans la configuration ; un jeton de renouvellement utilisé deux fois met fin à sa chaîne |
+| **Un script ou un kiosk** | Une paire de clés (`client_credentials`), ou le **device flow** : l'écran affiche un code qu'un administrateur approuve dans la Console (Credentials > Authorize a device) | Une entrée de `Auth:OAuth:Clients` |
+| **Une personne (la Console)** | La Console envoie le navigateur vers la page de connexion du Server (compte local, ou authentification unique) et revient avec un jeton court - le flux standard authorization-code avec PKCE. Elle ne voit jamais le mot de passe et garde le jeton en mémoire seulement. | La session de la personne, à laquelle le jeton est lié |
+
+Un Edge dont `Edge:OrbitMeshAccessKey` est vide utilise une paire de clés ; avec une clé configurée, il fonctionne comme avant.
+
+**La configuration fait foi.** Retirez la clé publique d'un Edge, un Edge, un package ou un client : ses jetons cessent de
+fonctionner immédiatement, ses connexions ouvertes sont fermées en moins d'une demi-seconde, et il ne peut plus se renouveler. Une
+connexion renouvelle son jeton sur la connexion ouverte (sans déconnexion) ; celle dont le jeton se termine sans renouvellement est
+fermée.
+
+Les clés et la base des jetons sont dans `data/` : pas sauvegardées, pas nécessaires - si vous les perdez, chaque client demande de
+nouveaux jetons. Une mise à jour automatique les conserve.
+
+## Rôles
+
+Un **rôle** est un ensemble de scopes prêt à l'emploi : inutile de cocher dix-sept cases pour créer un compte en lecture seule.
+
+| Rôle | Pour | Contient |
+| --- | --- | --- |
+| `Viewer` | une personne | regarde, ne change rien : `edges:read`, `packages:read`, `telemetry:read`, `schedules:read` |
+| `Operator` | une personne | Viewer, plus `packages:control`, `messages:execute`, `telemetry:purge` |
+| `Administrator` | une personne | tous les scopes qu'une personne peut détenir (tous sauf `edge:connect` et `package:connect`) |
+| `Integration` | un script, un dashboard | `edges:read`, `packages:read`, `telemetry:read`, `messages:execute` |
+| `Edge` | l'identifiant propre à un Edge | `edge:connect` |
+
+Un identifiant nomme son rôle, et peut avoir des scopes en plus ou en moins :
+
+```json
+{ "name": "alice", "kind": "Human", "role": "Operator", "scopes": ["credentials:read"], "deniedScopes": ["telemetry:purge"] }
+```
+
+Un mapping d'authentification unique nomme un rôle de la même façon : `{ "group": "orbitmesh-ops", "role": "Operator" }`.
+
+Le rôle n'est **pas copié** dans le compte : il est relu à chaque vérification, donc un compte suit un rôle qu'un Server plus récent modifie. Un identifiant sans `role` détient exactement ses `scopes`, comme tous les identifiants avant les rôles. `deniedScopes` l'emporte sur les deux. Le rôle Edge est refusé à une personne et à un jeton d'API, et donner un rôle à quelqu'un demande de détenir tous les scopes du rôle (voir *Garde-fous*).
 
 ## Scopes
 

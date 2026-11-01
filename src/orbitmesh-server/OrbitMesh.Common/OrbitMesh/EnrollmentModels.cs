@@ -2,12 +2,14 @@ namespace OrbitMesh;
 
 /// <summary>Body of <c>POST rest/enroll</c> - an Edge's self-reported identity, sent once on first
 /// connect when the normal SignalR connect fails (not yet approved, or unreachable). Mirrors the
-/// subset of <see cref="EdgeDescription"/> the server needs to show an admin a pending Edge.</summary>
-public sealed record EnrollRequest(string EdgeName, string InstanceId, string MachineName, string OSVersion, string OSCaption, string Platform);
+/// subset of <see cref="EdgeDescription"/> the server needs to show an admin a pending Edge. <see cref="PublicKey"/> is the
+/// Edge's public key (an RSA JSON Web Key): when the Edge authenticates with a key pair instead of an AccessKey, approval records
+/// this key and no AccessKey is ever issued.</summary>
+public sealed record EnrollRequest(string EdgeName, string InstanceId, string MachineName, string OSVersion, string OSCaption, string Platform, string? PublicKey = null);
 
 /// <summary>Response to both <c>POST rest/enroll</c> and <c>GET rest/enroll/{instanceId}/status</c>.
 /// <see cref="AccessKey"/> is only populated when <see cref="Status"/> is
-/// <see cref="EnrollmentStatus.Approved"/> - see <see cref="EnrollmentStatus"/> for the possible values.
+/// <see cref="EnrollmentStatus.Approved"/> (and null even then for an Edge that enrolled with a public key) - see <see cref="EnrollmentStatus"/> for the possible values.
 /// <see cref="EdgeName"/> is the name the admin approved the Edge under, which may differ from the one
 /// it declared: the Edge must adopt it, since that's the name its credential is bound to.</summary>
 public sealed record EnrollStatusResponse(string Status, string? AccessKey, string? EdgeName = null);

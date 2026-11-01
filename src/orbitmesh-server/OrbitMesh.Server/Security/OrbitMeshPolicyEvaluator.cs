@@ -108,11 +108,11 @@ public sealed class OrbitMeshPolicyEvaluator(
             new(ClaimTypes.Name, credential.Name),
             new(OrbitMeshClaims.Kind, credential.Kind.ToString())
         };
-        if (CallerKeys.IsSessionKey(key) && directory.GetFederatedGroups(key) != null)
+        if (directory.GetFederatedGroups(key) != null)
         {
             claims.Add(new Claim(OrbitMeshClaims.Federated, bool.TrueString));
         }
-        claims.AddRange(credential.Scopes.Select(scope => new Claim(OrbitMeshClaims.Scope, scope)));
+        claims.AddRange(credential.EffectiveScopes.Select(scope => new Claim(OrbitMeshClaims.Scope, scope)));
 
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, OrbitMeshClaims.AuthenticationType, ClaimTypes.Name, ClaimTypes.Role));
         context.User = principal;

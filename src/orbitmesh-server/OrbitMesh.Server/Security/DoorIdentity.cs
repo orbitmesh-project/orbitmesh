@@ -1,3 +1,5 @@
+using OrbitMesh.Server.Services;
+
 namespace OrbitMesh.Server.Security;
 
 /// <summary>
@@ -17,6 +19,14 @@ public static class DoorIdentity
     {
         var edge = http.Request.GetHeaderOrQuery(OrbitMeshHeaderNames.EdgeName);
         var package = http.Request.GetHeaderOrQuery(OrbitMeshHeaderNames.PackageName);
+
+        // An Edge's or a package's access token already says who it is: nothing to send, nothing to get wrong.
+        if (string.IsNullOrEmpty(edge) && string.IsNullOrEmpty(package) && accessType == OrbitMeshAccessType.OrbitMesh
+            && IdentityOf(http)?.DoorNames is { } names)
+        {
+            return (names.EdgeName, names.PackageName);
+        }
+
         if (string.IsNullOrEmpty(edge) && string.IsNullOrEmpty(package) && http.GetRequestState().PresentedAccessKey)
         {
             var door = doorWhenUnnamed ?? DoorOf(accessType, http.Request.Path);
@@ -27,6 +37,12 @@ public static class DoorIdentity
         }
         return (edge, package);
     }
+
+    /// <summary>The identity of the access token this request authenticated with, if it did with one.</summary>
+    public static OAuth.OAuthIdentity? IdentityOf(HttpContext http) =>
+        http.GetEffectiveAccessKey() is { } key && OAuth.OAuthTokenValidator.LooksLikeJwt(key)
+            ? http.RequestServices.GetService<OAuth.OAuthTokenValidator>()?.Validate(key)
+            : null;
 
     private static string? DoorOf(OrbitMeshAccessType accessType, PathString path) => accessType switch
     {

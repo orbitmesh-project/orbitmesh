@@ -15,3 +15,6 @@ appsettings.json.bak
 # AES key generated per-install by AccessKeyCipher on first run (OrbitMesh.Server/Services/AccessKeyCipher.cs) -
 # decrypts Machine credentials' AccessKey in appsettings.json, so it must never be committed alongside it.
 OrbitMesh.Server/keys/
+
+# The authorization server's keys and token database (OrbitMesh.Server/OAuth) - generated per install, never committed.
+OrbitMesh.Server/data/

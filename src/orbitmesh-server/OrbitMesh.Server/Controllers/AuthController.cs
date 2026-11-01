@@ -90,7 +90,7 @@ public sealed class AuthController(
             audit.LogWarning("{RemoteIp} sign-in refused for '{Name}'", remoteIp, request.Name.ForLog());
             return StatusCode(StatusCodes.Status403Forbidden, "Invalid credentials.");
         }
-        if (credential.Scopes.Count == 0)
+        if (credential.EffectiveScopes.Count == 0)
         {
             return StatusCode(StatusCodes.Status403Forbidden, "This account holds no scopes, so it has nothing to do in the Console.");
         }
@@ -102,16 +102,24 @@ public sealed class AuthController(
     [HttpPost("logout")]
     public IActionResult Logout()
     {
-        if (CallerKeys.IsSameOrigin(Request) && Request.Cookies.TryGetValue(CallerKeys.SessionCookieName, out var token))
+        // Whichever way the caller proves who it is: the access token the Console holds, or the session cookie.
+        SessionInfo? session = null;
+        if (directory.GetSessionId(CallerKeys.PresentedKey(Request)) is { } sessionId)
         {
-            var session = sessions.TryGetByToken(token, touch: false);
+            session = sessions.TryGetById(sessionId, touch: false);
+            sessions.RevokeById(sessionId);
+        }
+        else if (CallerKeys.IsSameOrigin(Request) && Request.Cookies.TryGetValue(CallerKeys.SessionCookieName, out var token))
+        {
+            session = sessions.TryGetByToken(token, touch: false);
             sessions.Revoke(token);
-            if (session != null)
-            {
-                audit.LogInformation("{RemoteIp} signed out '{Name}'", HttpContext.Connection.RemoteIpAddress, session.Name.ForLog());
-            }
+        }
+        if (session != null)
+        {
+            audit.LogInformation("{RemoteIp} signed out '{Name}'", HttpContext.Connection.RemoteIpAddress, session.Name.ForLog());
         }
         Response.ClearSessionCookie();
+        Response.ClearLoginCookie();
         return Ok();
     }
 
@@ -120,14 +128,15 @@ public sealed class AuthController(
     [HttpGet("me")]
     public ActionResult<SessionResponse> Me()
     {
-        var key = CallerKeys.FromSessionCookie(Request, sessions);
+        // The Console's access token (it holds no cookie it can use cross-origin), or the session cookie.
+        var key = CallerKeys.PresentedKey(Request) is { Length: > 0 } presented ? presented : CallerKeys.FromSessionCookie(Request, sessions);
         var credential = directory.FindCredential(key);
-        var session = sessions.TryGetById(CallerKeys.SessionIdOf(key));
+        var session = sessions.TryGetById(directory.GetSessionId(key));
         if (credential == null || session == null)
         {
             return Unauthorized();
         }
-        return new SessionResponse(session.Name, credential.Scopes, session.IsFederated, sessions.ExpiresAtUtc(session));
+        return new SessionResponse(session.Name, credential.EffectiveScopes.ToList(), session.IsFederated, sessions.ExpiresAtUtc(session));
     }
 
     /// <summary>Starts the OpenID Connect sign-in: sends the browser to the provider, which sends it back to
@@ -152,11 +161,12 @@ public sealed class AuthController(
     {
         var (token, session) = sessions.Create(name, isFederated, groups, HttpContext.Connection.RemoteIpAddress?.ToString());
         Response.SetSessionCookie(token, session.AbsoluteExpiryUtc - DateTime.UtcNow);
+        Response.SetLoginCookie(token, session.AbsoluteExpiryUtc - DateTime.UtcNow);
         usageTracker.RecordUse(name);
         metrics.AccessGranted();
         audit.LogInformation("{RemoteIp} signed in '{Name}' ({Method})", HttpContext.Connection.RemoteIpAddress, name.ForLog(), method);
         var key = CallerKeys.SessionKeyPrefix + session.Id;
-        return Ok(new SessionResponse(name, directory.FindCredential(key)?.Scopes ?? [], isFederated, sessions.ExpiresAtUtc(session)));
+        return Ok(new SessionResponse(name, directory.FindCredential(key)?.EffectiveScopes.ToList() ?? [], isFederated, sessions.ExpiresAtUtc(session)));
     }
 
     private bool VerifyPassword(CredentialOptions credential, string typedName, string password)

@@ -135,8 +135,13 @@ export default {
                 await this.loadPendingEdges();
                 await store.loadEdges();
                 await store.loadCredentials();
-                this.revealAck = false;
-                this.revealDialog = { name: result.name, label: "Access Key", value: result.accessKey };
+                if (!result.accessKey) {
+                    // An Edge that enrolled with a key pair is given no secret: the Server recorded its public key.
+                    store.notify(`'${result.name}' approved. It proves who it is with its own key - there is no access key to copy.`, "success");
+                } else {
+                    this.revealAck = false;
+                    this.revealDialog = { name: result.name, label: "Access Key", value: result.accessKey };
+                }
             } finally {
                 this.approving[p.InstanceId] = false;
             }
@@ -190,7 +195,7 @@ export default {
                     </thead>
                     <tbody>
                         <tr v-for="p in pendingEdges" :key="p.InstanceId">
-                            <td>{{ p.EdgeName }}</td>
+                            <td>{{ p.EdgeName }} <span v-if="p.UsesKeyPair" class="badge allow" title="Enrolled with a public key: no access key will be issued">key pair</span></td>
                             <td>{{ p.MachineName }}</td>
                             <td>{{ p.Platform }}</td>
                             <td>{{ p.RemoteIp }}</td>

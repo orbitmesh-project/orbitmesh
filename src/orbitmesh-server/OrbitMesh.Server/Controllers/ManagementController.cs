@@ -194,7 +194,7 @@ public sealed class ManagementController(
         var callerStillHasAccess = callerGroups != null
             ? candidate.Auth.Oidc.IsUsable && OidcRoleMapper.ScopesFor(candidate.Auth.Oidc, callerGroups).Contains(OrbitMeshScope.ConfigurationWrite)
             : callerName != null && candidate.Credentials.Any(c =>
-                c.Enable && c.Name.Equals(callerName, StringComparison.OrdinalIgnoreCase) && c.Scopes.Contains(OrbitMeshScope.ConfigurationWrite));
+                c.Enable && c.Name.Equals(callerName, StringComparison.OrdinalIgnoreCase) && c.HasScope(OrbitMeshScope.ConfigurationWrite));
         if (!callerStillHasAccess)
         {
             return BadRequest(callerGroups != null
@@ -214,7 +214,7 @@ public sealed class ManagementController(
 
     private HashSet<string> CallerScopes()
     {
-        var scopes = directory.FindCredential(HttpContext.GetEffectiveAccessKey())?.Scopes.ToHashSet(StringComparer.Ordinal) ?? [];
+        var scopes = directory.FindCredential(HttpContext.GetEffectiveAccessKey())?.EffectiveScopes.ToHashSet(StringComparer.Ordinal) ?? [];
         // edge:connect and package:connect are not something a person holds (OrbitMeshScope.MachineOnly): they are what an
         // Edge's or a package's own credential carries. Whoever may manage edges (or packages) may hand them to those
         // credentials - approving an Edge, resetting its key - so they count as held, or nobody could.
@@ -243,7 +243,29 @@ public sealed class ManagementController(
 
     private static bool CredentialDiffers(CredentialOptions a, CredentialOptions b) =>
         a.AccessKey != b.AccessKey || a.Kind != b.Kind || a.Enable != b.Enable || a.TokenId != b.TokenId || a.ExpiresUtc != b.ExpiresUtc
-        || !a.Scopes.Order(StringComparer.Ordinal).SequenceEqual(b.Scopes.Order(StringComparer.Ordinal));
+        || !string.Equals(a.Role, b.Role, StringComparison.OrdinalIgnoreCase)
+        || !a.Scopes.Order(StringComparer.Ordinal).SequenceEqual(b.Scopes.Order(StringComparer.Ordinal))
+        || !a.DeniedScopes.Order(StringComparer.Ordinal).SequenceEqual(b.DeniedScopes.Order(StringComparer.Ordinal));
+
+    // A role has to exist, the scopes taken away have to be real ones, and the Edge role (edge:connect) is for an Edge
+    // credential - not for a person or a token, which could never use it. Checked on everything that saves a credential.
+    private IActionResult? CheckRole(CredentialOptions credential)
+    {
+        if (!string.IsNullOrEmpty(credential.Role) && !OrbitMeshRole.IsKnown(credential.Role))
+        {
+            return BadRequest($"Unknown role '{credential.Role}' on '{credential.Name}'. Roles: {string.Join(", ", OrbitMeshRole.All)}.");
+        }
+        var unknown = credential.DeniedScopes.Where(s => !OrbitMeshScope.All.Contains(s)).Order().ToList();
+        if (unknown.Count > 0)
+        {
+            return BadRequest($"'{credential.Name}' denies scopes that don't exist: {string.Join(", ", unknown)}.");
+        }
+        if (credential.Kind is CredentialKind.Human or CredentialKind.Token && OrbitMeshRole.ScopesOf(credential.Role).Any(OrbitMeshScope.MachineOnly.Contains))
+        {
+            return BadRequest($"The role '{credential.Role}' is for Edge credentials - '{credential.Name}' is a person or a token, pick another role.");
+        }
+        return null;
+    }
 
     // Guards for the raw-configuration editor, which can otherwise rewrite anything the typed endpoints
     // above refuse: credentials (delegation + no plaintext keys) and FileServers paths.
@@ -261,7 +283,12 @@ public sealed class ManagementController(
             {
                 continue;
             }
-            var delegation = CheckScopeDelegation(credential.Scopes.Concat(existing?.Scopes ?? []), $"create or change the credential '{credential.Name}'");
+            var roleProblem = CheckRole(credential);
+            if (roleProblem != null)
+            {
+                return roleProblem;
+            }
+            var delegation = CheckScopeDelegation(credential.EffectiveScopes.Concat(existing?.EffectiveScopes ?? []), $"create or change the credential '{credential.Name}'");
             if (delegation != null)
             {
                 return delegation;
@@ -279,7 +306,7 @@ public sealed class ManagementController(
             {
                 return BadRequest($"The token '{credential.Name}' can't be created or replaced through the configuration editor - create or rotate it on the Credentials page.");
             }
-            if (credential.Kind == CredentialKind.Token && credential.Scopes.Any(OrbitMeshScope.MachineOnly.Contains))
+            if (credential.Kind == CredentialKind.Token && credential.EffectiveScopes.Any(OrbitMeshScope.MachineOnly.Contains))
             {
                 return BadRequest($"The token '{credential.Name}' can't hold edge:connect or package:connect - those are for Edge and package credentials.");
             }
@@ -300,7 +327,7 @@ public sealed class ManagementController(
         }
         foreach (var removed in current.Credentials.Where(c => !candidate.Credentials.Any(n => n.Name.Equals(c.Name, StringComparison.OrdinalIgnoreCase))))
         {
-            var delegation = CheckScopeDelegation(removed.Scopes, $"remove the credential '{removed.Name}'");
+            var delegation = CheckScopeDelegation(removed.EffectiveScopes, $"remove the credential '{removed.Name}'");
             if (delegation != null)
             {
                 return delegation;
@@ -310,10 +337,14 @@ public sealed class ManagementController(
         // mapping that is new or changed (an untouched one is left alone, whoever holds what).
         foreach (var mapping in candidate.Auth.Oidc.RoleMappings)
         {
-            var scopes = OidcRoleMapper.Expand(mapping.Scopes);
+            if (!string.IsNullOrEmpty(mapping.Role) && !OrbitMeshRole.ForPeople.Contains(mapping.Role, StringComparer.OrdinalIgnoreCase))
+            {
+                return BadRequest($"The role '{mapping.Role}' of the group '{mapping.Group}' isn't one a person can have. Roles: {string.Join(", ", OrbitMeshRole.ForPeople)}.");
+            }
+            var scopes = OidcRoleMapper.Expand(OidcRoleMapper.ScopesOf(mapping));
             var unchanged = current.Auth.Oidc.RoleMappings.Any(m =>
                 m.Group.Equals(mapping.Group, StringComparison.OrdinalIgnoreCase)
-                && OidcRoleMapper.Expand(m.Scopes).Order(StringComparer.Ordinal).SequenceEqual(scopes.Order(StringComparer.Ordinal)));
+                && OidcRoleMapper.Expand(OidcRoleMapper.ScopesOf(m)).Order(StringComparer.Ordinal).SequenceEqual(scopes.Order(StringComparer.Ordinal)));
             if (!unchanged)
             {
                 var delegation = CheckScopeDelegation(scopes, $"map the group '{mapping.Group}' to these scopes");
@@ -325,7 +356,7 @@ public sealed class ManagementController(
         }
         foreach (var gone in current.Auth.Oidc.RoleMappings.Where(m => !candidate.Auth.Oidc.RoleMappings.Any(n => n.Group.Equals(m.Group, StringComparison.OrdinalIgnoreCase))))
         {
-            var delegation = CheckScopeDelegation(OidcRoleMapper.Expand(gone.Scopes), $"remove the mapping of the group '{gone.Group}'");
+            var delegation = CheckScopeDelegation(OidcRoleMapper.Expand(OidcRoleMapper.ScopesOf(gone)), $"remove the mapping of the group '{gone.Group}'");
             if (delegation != null)
             {
                 return delegation;
@@ -455,6 +486,22 @@ public sealed class ManagementController(
         if (delegation != null)
         {
             return StatusCode(StatusCodes.Status403Forbidden, ((ObjectResult)delegation).Value);
+        }
+
+        // An Edge that enrolled with a public key is given no secret at all: the key is recorded, and it proves who it is by
+        // signing with the private key it keeps. Its credential only says what it may do.
+        if (pendingEdgeRegistry.GetPublicKey(instanceId) is { } publicKey)
+        {
+            configWriter.Update(cfg =>
+            {
+                cfg.Credentials.Add(new CredentialOptions
+                {
+                    Name = request.Name, AccessKey = string.Empty, Kind = CredentialKind.Client, Enable = true, Scopes = [OrbitMeshScope.EdgeConnect]
+                });
+                cfg.Edges.Add(new EdgeOptions { Name = request.Name, Credential = request.Name, InstanceId = instanceId, PublicKey = publicKey });
+            });
+            pendingEdgeRegistry.MarkApproved(instanceId, string.Empty, request.Name);
+            return Ok(new { name = request.Name, accessKey = (string?)null, usesKeyPair = true });
         }
 
         var accessKey = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
@@ -602,12 +649,16 @@ public sealed class ManagementController(
         var credential = cfg.Credentials.FirstOrDefault(c => c.Name.Equals(credentialName, StringComparison.OrdinalIgnoreCase));
         if (credential == null)
         {
+            // A package of an Edge that proves itself with a key pair gets no secret either: its Edge obtains an access token for
+            // it. The credential only says what it may do.
+            var keyBasedEdge = cfg.Edges.Any(e => e.Name.Equals(edgeName, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(e.PublicKey));
             credential = new CredentialOptions
             {
                 Name = credentialName,
-                AccessKey = accessKeyCipher.Encrypt(Convert.ToHexString(RandomNumberGenerator.GetBytes(32))),
-                Kind = CredentialKind.Machine,
-                Enable = true
+                AccessKey = keyBasedEdge ? string.Empty : accessKeyCipher.Encrypt(Convert.ToHexString(RandomNumberGenerator.GetBytes(32))),
+                Kind = keyBasedEdge ? CredentialKind.Client : CredentialKind.Machine,
+                Enable = true,
+                Scopes = keyBasedEdge ? [OrbitMeshScope.PackageConnect, OrbitMeshScope.MessagesExecute] : []
             };
             cfg.Credentials.Add(credential);
         }
@@ -650,7 +701,7 @@ public sealed class ManagementController(
 
     private static void EnsureScope(CredentialOptions credential, string scope)
     {
-        if (!credential.Scopes.Contains(scope))
+        if (!credential.HasScope(scope))
         {
             credential.Scopes.Add(scope);
         }
@@ -983,6 +1034,17 @@ public sealed class ManagementController(
         return Ok();
     }
 
+    /// <summary>The built-in roles and the scopes each one holds, for the Console's pickers (credentials, single-sign-on mappings).</summary>
+    [HttpGet("roles")]
+    [RequiresScope(OrbitMeshScope.CredentialsRead, OrbitMeshScope.ConfigurationRead)]
+    public ActionResult<List<object>> GetRoles() =>
+        OrbitMeshRole.All.Select(role => new
+        {
+            Name = role,
+            Scopes = OrbitMeshRole.ScopesOf(role).Order(StringComparer.Ordinal).ToList(),
+            ForPeople = OrbitMeshRole.ForPeople.Contains(role)
+        }).Cast<object>().ToList();
+
     [HttpGet("credentials")]
     [RequiresScope(OrbitMeshScope.CredentialsRead)]
     public ActionResult<List<object>> GetCredentials(bool includeAccessKeys = false) =>
@@ -995,7 +1057,10 @@ public sealed class ManagementController(
             // edits go through this same endpoint with AccessKey left blank (see below).
             c.Kind,
             c.Enable,
+            c.Role,
             c.Scopes,
+            c.DeniedScopes,
+            EffectiveScopes = c.EffectiveScopes.Order(StringComparer.Ordinal).ToList(),
             // The public part of a token and its expiry - never the hash (which is masked anyway, see
             // ConfigurationRedactor) and never anything of the secret.
             c.TokenId,
@@ -1031,7 +1096,12 @@ public sealed class ManagementController(
         }
         // Read before the update below, which overwrites AccessKey with the stored form either way.
         var setsNewSecret = !string.IsNullOrEmpty(credential.AccessKey);
-        var delegation = CheckScopeDelegation(credential.Scopes.Concat(existingNow?.Scopes ?? []), $"create or change the credential '{credential.Name}'");
+        var roleProblem = CheckRole(credential);
+        if (roleProblem != null)
+        {
+            return roleProblem;
+        }
+        var delegation = CheckScopeDelegation(credential.EffectiveScopes.Concat(existingNow?.EffectiveScopes ?? []), $"create or change the credential '{credential.Name}'");
         if (delegation != null)
         {
             return delegation;
@@ -1068,7 +1138,7 @@ public sealed class ManagementController(
         // not the one doing the reset - which is usually the account's own owner in the Console.
         if (credential.Kind == CredentialKind.Human && setsNewSecret && existingNow != null)
         {
-            sessions.RevokeAllFor(credential.Name, CallerKeys.SessionIdOf(HttpContext.GetEffectiveAccessKey()));
+            sessions.RevokeAllFor(credential.Name, directory.GetSessionId(HttpContext.GetEffectiveAccessKey()));
         }
         return Ok();
     }
@@ -1098,14 +1168,14 @@ public sealed class ManagementController(
         {
             return BadRequest("A token's secret can't be chosen - rotate the token to get a new one.");
         }
-        if (credential.Scopes.Any(OrbitMeshScope.MachineOnly.Contains))
+        if (credential.EffectiveScopes.Any(OrbitMeshScope.MachineOnly.Contains))
         {
             return BadRequest("A token can't hold edge:connect or package:connect - those are for Edge and package credentials.");
         }
         return null;
     }
 
-    public sealed record CreateTokenRequest(string? Name, List<string>? Scopes = null, DateTimeOffset? ExpiresUtc = null, bool Enable = true);
+    public sealed record CreateTokenRequest(string? Name, List<string>? Scopes = null, DateTimeOffset? ExpiresUtc = null, bool Enable = true, string? Role = null, List<string>? DeniedScopes = null);
 
     /// <summary>Creates an API token. The Server generates it, so it is unguessable and well-formed, and returns it
     /// <b>once</b>: only its hash is kept, so there is no way to show it again (rotate to get another).</summary>
@@ -1132,7 +1202,15 @@ public sealed class ManagementController(
         {
             return BadRequest("The expiry must be in the future.");
         }
-        var delegation = CheckScopeDelegation(scopes, $"create the token '{name}'");
+        var denied = (request.DeniedScopes ?? []).Distinct(StringComparer.Ordinal).ToList();
+        var role = string.IsNullOrWhiteSpace(request.Role) ? null : request.Role.Trim();
+        var asCredential = new CredentialOptions { Name = name, AccessKey = string.Empty, Kind = CredentialKind.Token, Role = role, Scopes = scopes, DeniedScopes = denied };
+        var roleProblem = CheckRole(asCredential);
+        if (roleProblem != null)
+        {
+            return roleProblem;
+        }
+        var delegation = CheckScopeDelegation(asCredential.EffectiveScopes, $"create the token '{name}'");
         if (delegation != null)
         {
             return delegation;
@@ -1153,7 +1231,9 @@ public sealed class ManagementController(
                 AccessKey = token.Stored,
                 Kind = CredentialKind.Token,
                 Enable = request.Enable,
+                Role = role,
                 Scopes = scopes,
+                DeniedScopes = denied,
                 TokenId = token.Id,
                 ExpiresUtc = request.ExpiresUtc
             });
@@ -1179,7 +1259,7 @@ public sealed class ManagementController(
         {
             return BadRequest("Only a token is rotated; any other credential is reset by editing it.");
         }
-        var delegation = CheckScopeDelegation(existing.Scopes, $"rotate the token '{existing.Name}'");
+        var delegation = CheckScopeDelegation(existing.EffectiveScopes, $"rotate the token '{existing.Name}'");
         if (delegation != null)
         {
             return delegation;
@@ -1248,7 +1328,7 @@ public sealed class ManagementController(
                 Enable = true,
                 // Every scope a person can hold - not the Edge/package connection ones, which belong to Machine
                 // credentials (same set as a single-sign-on "*" mapping, see OrbitMeshScope.ForPeople).
-                Scopes = OrbitMeshScope.ForPeople.ToList()
+                Role = OrbitMeshRole.Administrator
             });
             created = true;
         });
@@ -1263,7 +1343,7 @@ public sealed class ManagementController(
         var target = options.CurrentValue.Credentials.FirstOrDefault(c => c.Name.Equals(credential, StringComparison.OrdinalIgnoreCase));
         if (target != null)
         {
-            var delegation = CheckScopeDelegation(target.Scopes, $"remove the credential '{credential}'");
+            var delegation = CheckScopeDelegation(target.EffectiveScopes, $"remove the credential '{credential}'");
             if (delegation != null)
             {
                 return delegation;

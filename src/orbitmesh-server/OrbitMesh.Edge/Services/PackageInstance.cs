@@ -3,6 +3,7 @@ using System.IO.Compression;
 using OrbitMesh.Deployment;
 using OrbitMesh.Edge.Configuration;
 using OrbitMesh.Edge.Utils;
+using System.Net.Http.Headers;
 using Microsoft.Extensions.Logging;
 
 namespace OrbitMesh.Edge.Services;
@@ -16,7 +17,9 @@ public sealed class PackageInstance(
     HttpClient httpClient,
     ILogger logger,
     Action<PackageDescription, PackageState> onStateChanged,
-    JobObject? jobObject)
+    JobObject? jobObject,
+    Func<CancellationToken, Task<string>>? edgeAccessToken = null,
+    Func<string, CancellationToken, Task<PackageTokenBundle>>? packageTokens = null)
 {
     private Guid _processInstanceId = Guid.Empty;
     private PackageState _state = PackageState.Stopped;
@@ -144,19 +147,42 @@ public sealed class PackageInstance(
 
         var accessKey = !string.IsNullOrEmpty(Package.AccessKey) ? Package.AccessKey : options.OrbitMeshAccessKey;
 
+        // No AccessKey for this package (its Edge proves itself with a key pair): the Edge obtains a token for it, handed over in
+        // the environment - not on the command line, where any local user could read it.
+        PackageTokenBundle? tokens = null;
+        if (string.IsNullOrEmpty(accessKey) && packageTokens != null)
+        {
+            try
+            {
+                tokens = packageTokens(Package.Name, CancellationToken.None).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Unable to start the package '{Package}': the Server gave no access token for it", Package.Name);
+                State = PackageState.Stopped;
+                return;
+            }
+        }
+
         var startInfo = executablePath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
             ? new ProcessStartInfo("dotnet") { ArgumentList = { executablePath } }
             : new ProcessStartInfo(executablePath);
         startInfo.ArgumentList.Add(options.OrbitMeshServerUri);
         startInfo.ArgumentList.Add(edgeName);
         startInfo.ArgumentList.Add(Package.Name);
-        startInfo.ArgumentList.Add(accessKey);
+        startInfo.ArgumentList.Add(accessKey ?? string.Empty);
         startInfo.ArgumentList.Add(currentProcessId.ToString());
         startInfo.CreateNoWindow = true;
         startInfo.UseShellExecute = false;
         startInfo.WorkingDirectory = Path.GetFullPath(InstanceDirectory);
+        if (tokens != null)
+        {
+            startInfo.Environment[PackageTokenBundle.EnvironmentVariable] = tokens.ToJson();
+        }
 
-        logger.LogTrace("Starting process '{FileName} {Arguments}'", startInfo.FileName, string.Join(' ', startInfo.ArgumentList));
+        // The AccessKey (the fourth of the five arguments) is never written to the log.
+        logger.LogTrace("Starting process '{FileName} {Arguments}'", startInfo.FileName,
+            string.Join(' ', startInfo.ArgumentList.Select((argument, index) => index == startInfo.ArgumentList.Count - 2 && argument.Length > 0 ? "***" : argument)));
         try
         {
             _processInstanceId = Guid.NewGuid();
@@ -290,7 +316,14 @@ public sealed class PackageInstance(
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.Add(OrbitMeshHeaderNames.EdgeName, edgeName);
             request.Headers.Add(OrbitMeshHeaderNames.PackageName, "Edge");
-            request.Headers.Add(OrbitMeshHeaderNames.AccessKey, options.OrbitMeshAccessKey);
+            if (edgeAccessToken != null)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await edgeAccessToken(CancellationToken.None));
+            }
+            else
+            {
+                request.Headers.Add(OrbitMeshHeaderNames.AccessKey, options.OrbitMeshAccessKey);
+            }
 
             logger.LogInformation("Downloading {Package} (URI:{Uri})", Package.Name, uri);
             using var response = await httpClient.SendAsync(request);

@@ -116,7 +116,7 @@ A few doors are open **on purpose**, each bounded: `/rest/enroll` (an Edge askin
 | --- | --- | --- | --- | --- |
 | For | Edges and packages (the Server hands their key out when it launches them) | Scripts, dashboards, kiosks calling the Console's APIs | A person with a local account | A person signed in through Authelia |
 | Proves itself with | Its AccessKey, on every request or connection | Its token `omk_<id>_<secret>`, as the AccessKey | A password, once - then a session | The identity provider, once - then a session |
-| Stored as | AES-256-GCM in `appsettings.json`; the key is in `keys/` | Only a SHA-256 hash - the token itself can't be recovered | A salted PBKDF2 hash | Nothing - its groups arrive with the sign-in |
+| Stored as | AES-256-GCM in `appsettings.json`; the key is in `keys/` | Only a SHA-256 hash - the token itself can't be recovered | A salted Argon2id hash | Nothing - its groups arrive with the sign-in |
 | Lasts | Until reset, disabled or removed | Until its expiry (optional), or disabled, rotated or removed | Session: 30 min idle, 24 h at most | Same |
 | Rights come from | `scopes` + `authorizations` of the credential | Same | Same, read live | `roleMappings` of its groups; no per-target rules |
 | Appears in the audit log as | The credential name | The credential name | The credential name | `oidc:<login>` |
@@ -141,6 +141,61 @@ curl -H "Authorization: Bearer omk_…" https://orbitmesh.example.com/rest/manag
 A caller that presents a key and names neither `EdgeName` nor `PackageName` is judged at the door of the endpoint it calls (`/rest/management`, `/rest/controller` or `/rest/consumer`) - it could have named that door itself, so nothing is widened. Edges and packages still name themselves (which Edge's door is it?), and a browser session keeps sending its identity headers. The older forms keep working: the `AccessKey` header or query string, with `EdgeName` and `PackageName`; when both an `AccessKey` and a bearer token are sent, the `AccessKey` is the one used. On a SignalR hub URL, the `access_token` query parameter that SignalR sends where a transport can't set headers is accepted too - but not on REST URLs, where a key would end up in logs.
 
 Existing Machine keys keep working; nothing is migrated.
+
+## Access tokens (OAuth)
+
+Beside the keys above, the Server is its own authorization server (OAuth 2.1 / OpenID Connect). A caller gets a short access
+token (a JWT, ten minutes by default) from `/connect/token` and sends it as `Authorization: Bearer <token>` wherever it
+would send a key. The token says who the caller is; what it may do is still the credential the configuration assigns to it.
+
+| Who | How it gets a token | What the Server keeps |
+| --- | --- | --- |
+| **An Edge** | Signs a short assertion with its own private key (`private_key_jwt`). It creates the key pair on first start and is approved from the Console like any new Edge. | `Edges[].PublicKey` - nothing that could be used to pose as the Edge |
+| **A package** | Its Edge obtains the token for it (token exchange) and hands it over in the environment; the package renews it with a rotating refresh token | Nothing in the configuration; a refresh token used twice ends its chain |
+| **A script or a kiosk** | A key pair (`client_credentials`), or the **device flow**: the screen shows a code and an administrator approves it in the Console (Credentials > Authorize a device) | An entry of `Auth:OAuth:Clients` |
+| **A person (the Console)** | The Console sends the browser to the Server's own sign-in page (a local account, or single sign-on) and comes back with a short token - the standard authorization-code flow with PKCE. It never sees the password and keeps the token in memory only. | The person's session, which the token is bound to |
+
+```json
+"Auth": {
+  "OAuth": {
+    "AccessTokenMinutes": 10,
+    "Clients": [
+      { "ClientId": "kiosk", "AllowDeviceFlow": true, "Scopes": ["telemetry:read", "messages:execute"] }
+    ]
+  }
+}
+```
+
+An Edge with an empty `Edge:OrbitMeshAccessKey` uses a key pair; with a key configured it works as it always did.
+
+**The configuration is the authority.** Remove an Edge's public key, an Edge, a package or a client and its tokens stop working at
+once, its open connections are closed within half a second, and it cannot renew. A connection renews its token on the open
+connection (no disconnection); one whose token ends without being renewed is closed.
+
+The keys and the token database are in `data/`: not backed up, not needed - lose it and every client asks for new tokens. A
+self-update carries it over.
+
+## Roles
+
+A **role** is a ready-made set of scopes, so that nobody has to tick seventeen boxes to make a read-only account.
+
+| Role | For | Holds |
+| --- | --- | --- |
+| `Viewer` | a person | looks, changes nothing: `edges:read`, `packages:read`, `telemetry:read`, `schedules:read` |
+| `Operator` | a person | Viewer, plus `packages:control`, `messages:execute`, `telemetry:purge` |
+| `Administrator` | a person | every scope a person can hold (all but `edge:connect` and `package:connect`) |
+| `Integration` | a script, a dashboard | `edges:read`, `packages:read`, `telemetry:read`, `messages:execute` |
+| `Edge` | an Edge's own credential | `edge:connect` |
+
+A credential names its role, and may hold more scopes on top of it or lose some:
+
+```json
+{ "name": "alice", "kind": "Human", "role": "Operator", "scopes": ["credentials:read"], "deniedScopes": ["telemetry:purge"] }
+```
+
+A single-sign-on mapping names a role the same way: `{ "group": "orbitmesh-ops", "role": "Operator" }`.
+
+The role is **not copied** into the account: it is looked up when a request is checked, so an account follows a role that a newer Server changes. A credential with no `role` holds exactly its `scopes`, as every credential did before roles. `deniedScopes` wins over both. The Edge role is refused to a person and to an API token, and giving someone a role needs every scope the role comes to (see *Guard rails*).
 
 ## Scopes
 

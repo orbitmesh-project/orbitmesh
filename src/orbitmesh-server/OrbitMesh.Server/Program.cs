@@ -3,6 +3,7 @@ using OrbitMesh;
 using OrbitMesh.Server;
 using OrbitMesh.Server.Configuration;
 using OrbitMesh.Server.Hubs;
+using OrbitMesh.Server.OAuth;
 using OrbitMesh.Server.Middleware;
 using OrbitMesh.Server.Providers;
 using OrbitMesh.Server.Services;
@@ -149,6 +150,10 @@ if (oidcEnabled)
     builder.AddOrbitMeshOidc(oidcOptions);
 }
 
+// The authorization server: Edges, packages and integrations get short-lived access tokens from it (see OAuth/ and docs/adr/0001).
+// The AccessKeys keep working beside it.
+builder.AddOrbitMeshOAuth(builder.Configuration.GetSection($"{OrbitMeshOptions.SectionName}:Auth:OAuth").Get<OAuthOptions>() ?? new OAuthOptions());
+
 var listenUrls = builder.Configuration.GetSection($"{OrbitMeshOptions.SectionName}:ListenUrls").Get<string[]>();
 if (listenUrls is { Length: > 0 })
 {
@@ -195,7 +200,11 @@ app.Use(async (context, next) =>
         headers["X-Content-Type-Options"] = "nosniff";
         headers["X-Frame-Options"] = "SAMEORIGIN";
         headers["Referrer-Policy"] = "no-referrer";
-        headers["Content-Security-Policy"] = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'";
+        // (The sign-in page sets its own, stricter one.)
+        if (!headers.ContainsKey("Content-Security-Policy"))
+        {
+            headers["Content-Security-Policy"] = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'";
+        }
         if (context.Request.IsHttps)
         {
             headers["Strict-Transport-Security"] = "max-age=31536000";
@@ -250,12 +259,13 @@ app.UseWhen(
     context => !orbitmeshOptions.FileServers.Any(fs => fs.Enable && context.Request.Path.StartsWithSegments(fs.Path, StringComparison.OrdinalIgnoreCase)),
     appBranch => appBranch.UseCors());
 
-// Only the OIDC handler needs this middleware (it answers the provider's redirect to
-// /rest/auth/oidc/callback); nothing else in the pipeline relies on the ASP.NET authentication model.
-if (oidcEnabled)
-{
-    app.UseAuthentication();
-}
+// The OIDC handler (it answers the provider's redirect to /rest/auth/oidc/callback) and the authorization server
+// (/connect/...) are request handlers of the ASP.NET authentication model, which this middleware runs. No scheme is the
+// default, so a request to anything else is not authenticated by it: identity is still worked out by the policy
+// evaluator, for the endpoints that ask for it.
+// (Before it: the Console served by this Server announces its callback address on its first sign-in - see the middleware.)
+app.UseMiddleware<OAuthRedirectRegistrationMiddleware>();
+app.UseAuthentication();
 
 // A bare "/console-next" (no trailing slash) serves index.html fine, but its relative asset hrefs then
 // resolve against the site root instead of "/console-next/" - redirect to add the slash.
@@ -339,6 +349,8 @@ foreach (var spaFileServer in orbitmeshOptions.FileServers.Where(fs => fs.Enable
         }).AllowAnonymous();
 }
 
+app.MapOrbitMeshOAuth();
+app.MapOrbitMeshLoginPage();
 app.MapControllers();
 app.MapPrometheusScrapingEndpoint().AllowAnonymous();
 
@@ -382,8 +394,8 @@ static HashSet<string> CredentialNamesOf(IEnumerable<string?> names) =>
 var edgeCredentialNames = CredentialNamesOf(orbitmeshOptions.Edges.Select(e => e.Credential));
 var packageCredentialNames = CredentialNamesOf(orbitmeshOptions.Edges.SelectMany(e => e.Packages).Select(p => p.Credential));
 var needsScopeMigration = orbitmeshOptions.Credentials.Any(c =>
-    (edgeCredentialNames.Contains(c.Name) && !c.Scopes.Contains(OrbitMeshScope.EdgeConnect))
-    || (packageCredentialNames.Contains(c.Name) && (!c.Scopes.Contains(OrbitMeshScope.PackageConnect) || !c.Scopes.Contains(OrbitMeshScope.MessagesExecute))));
+    (edgeCredentialNames.Contains(c.Name) && !c.HasScope(OrbitMeshScope.EdgeConnect))
+    || (packageCredentialNames.Contains(c.Name) && (!c.HasScope(OrbitMeshScope.PackageConnect) || !c.HasScope(OrbitMeshScope.MessagesExecute))));
 if (needsScopeMigration)
 {
     configWriterForMigration.Update(cfg =>
@@ -392,14 +404,14 @@ if (needsScopeMigration)
         var packageNames = CredentialNamesOf(cfg.Edges.SelectMany(e => e.Packages).Select(p => p.Credential));
         foreach (var credential in cfg.Credentials)
         {
-            if (edgeNames.Contains(credential.Name) && !credential.Scopes.Contains(OrbitMeshScope.EdgeConnect))
+            if (edgeNames.Contains(credential.Name) && !credential.HasScope(OrbitMeshScope.EdgeConnect))
             {
                 credential.Scopes.Add(OrbitMeshScope.EdgeConnect);
             }
             if (packageNames.Contains(credential.Name))
             {
-                if (!credential.Scopes.Contains(OrbitMeshScope.PackageConnect)) { credential.Scopes.Add(OrbitMeshScope.PackageConnect); }
-                if (!credential.Scopes.Contains(OrbitMeshScope.MessagesExecute)) { credential.Scopes.Add(OrbitMeshScope.MessagesExecute); }
+                if (!credential.HasScope(OrbitMeshScope.PackageConnect)) { credential.Scopes.Add(OrbitMeshScope.PackageConnect); }
+                if (!credential.HasScope(OrbitMeshScope.MessagesExecute)) { credential.Scopes.Add(OrbitMeshScope.MessagesExecute); }
             }
         }
     });

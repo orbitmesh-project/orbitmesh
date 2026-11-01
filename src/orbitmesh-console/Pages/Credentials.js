@@ -1,11 +1,9 @@
 import { store } from "../Scripts/store.js";
 import * as api from "../Scripts/management-api.js";
 import Modal from "../Scripts/Modal.js";
+import RoleScopes from "../Scripts/RoleScopes.js";
 
-const emptyCredential = () => ({ Name: "", AccessKey: "", Kind: "Machine", Enable: true, Scopes: [], ExpiresUtc: null });
-
-// A token never holds the scopes that only an Edge or a package credential needs to open its own connection.
-const machineOnlyScopes = ["edge:connect", "package:connect"];
+const emptyCredential = () => ({ Name: "", AccessKey: "", Kind: "Machine", Enable: true, Role: null, Scopes: [], DeniedScopes: [], ExpiresUtc: null });
 
 // An <input type="datetime-local"> works in local time without a zone: convert from/to the ISO instant the Server keeps.
 const toLocalInput = (iso) => {
@@ -69,14 +67,15 @@ function generateAccessKey() {
 }
 
 export default {
-    components: { Modal },
+    components: { Modal, RoleScopes },
     data() {
         return {
             store, filter: "", kindFilter: "", expanded: null, editCredential: null, editResetKey: false,
             editNewPassword: "", editExpiry: "", newTokenDays: "", authExpanded: null, editAuth: null,
             newCredential: emptyCredential(), newCredentialPassword: "",
-            creating: false, saving: false, savingAuth: false, scopeCatalog,
+            creating: false, saving: false, savingAuth: false, scopeCatalog, roles: [],
             lockedIps: [], unlocking: {}, lockoutPollHandle: null,
+            deviceCode: "", approvingDevice: false,
             // A credential's real secret is only ever known right after it's created or reset (see
             // upsert()'s callers below) - nothing re-displays it afterwards, matching how GitHub/most
             // platforms handle PATs. revealDialog holds it just long enough for the admin to copy it.
@@ -87,6 +86,7 @@ export default {
         // A hard reload straight to this route can mount before managementAvailable turns true.
         store.onManagementAvailable(() => {
             store.loadCredentials();
+            this.loadRoles();
             this.loadLockedIps();
             // Lockouts expire/clear on their own too - poll to reflect that without a manual refresh.
             this.lockoutPollHandle = setInterval(() => this.loadLockedIps(), 5000);
@@ -98,11 +98,6 @@ export default {
         }
     },
     computed: {
-        tokenScopeCatalog() {
-            return scopeCatalog
-                .map((g) => ({ ...g, scopes: g.scopes.filter((s) => !machineOnlyScopes.includes(s.value)) }))
-                .filter((g) => g.scopes.length > 0);
-        },
         filtered() {
             const term = this.filter.toLowerCase();
             return (store.credentials || [])
@@ -111,8 +106,16 @@ export default {
         }
     },
     methods: {
+        async loadRoles() {
+            try {
+                this.roles = await api.getRoles();
+            } catch {
+                // Without the list, the form still works as a plain scope picker ("Custom").
+                this.roles = [];
+            }
+        },
         async upsert(credential) {
-            await api.upsertCredential(credential.Name, credential.AccessKey, credential.Kind, credential.Enable, credential.Scopes, credential.ExpiresUtc);
+            await api.upsertCredential(credential.Name, credential.AccessKey, credential.Kind, credential.Enable, credential.Scopes, credential.ExpiresUtc, credential.Role, credential.DeniedScopes);
             // GetCredentials reads IOptionsMonitor's CurrentValue, which only catches up with the write
             // above once its file-watcher reload fires - an immediate reload can race and read stale
             // data (same class of bug fixed for the package deploy flow in Packages.js).
@@ -175,14 +178,21 @@ export default {
             await store.loadCredentials();
         },
         scopesSummary(credential) {
-            const scopes = credential.Scopes || [];
+            const scopes = credential.EffectiveScopes || credential.Scopes || [];
+            if (credential.Role) {
+                // The role, then what was changed on top of it.
+                const roleScopes = this.roles.find((r) => r.Name === credential.Role)?.Scopes || [];
+                const added = scopes.filter((s) => !roleScopes.includes(s)).length;
+                const removed = roleScopes.filter((s) => !scopes.includes(s)).length;
+                return credential.Role + (added > 0 ? ` +${added}` : "") + (removed > 0 ? ` -${removed}` : "");
+            }
             if (scopes.length === 0) {
                 return "None";
             }
             return scopes.length === allScopeValues.length ? "All" : `${scopes.length} scope${scopes.length === 1 ? "" : "s"}`;
         },
         scopesTitle(credential) {
-            return (credential.Scopes || []).join(", ") || "No scopes granted.";
+            return (credential.EffectiveScopes || credential.Scopes || []).join(", ") || "No scopes granted.";
         },
         async remove(credential) {
             if (!(await store.confirm(`Remove credential '${credential.Name}'? Any package or edge using it will be denied access.`))) {
@@ -203,7 +213,7 @@ export default {
             this.editNewPassword = "";
             // AccessKey starts blank regardless of Kind - leaving it blank means "unchanged" unless
             // Generate new/Reset is used - saveCredential should never need it just to flip Enable/scopes.
-            this.editCredential = { ...credential, AccessKey: "", Scopes: [...(credential.Scopes || [])] };
+            this.editCredential = { ...credential, AccessKey: "", Role: credential.Role || null, Scopes: [...(credential.Scopes || [])], DeniedScopes: [...(credential.DeniedScopes || [])] };
             this.editExpiry = toLocalInput(credential.ExpiresUtc);
         },
         async saveCredential() {
@@ -253,7 +263,7 @@ export default {
                     // The Server makes the token and answers with it once; there is nothing to type or generate here.
                     const days = Number(this.newTokenDays);
                     const expires = days > 0 ? new Date(Date.now() + days * 86400000).toISOString() : null;
-                    const created = await api.createToken(this.newCredential.Name, this.newCredential.Scopes, expires, this.newCredential.Enable);
+                    const created = await api.createToken(this.newCredential.Name, this.newCredential.Scopes, expires, this.newCredential.Enable, this.newCredential.Role, this.newCredential.DeniedScopes);
                     this.newCredential = emptyCredential();
                     this.newTokenDays = "";
                     this.reveal(created.Name, "API token", created.Token);
@@ -331,6 +341,24 @@ export default {
         lockedUntilLabel(lockout) {
             return new Date(lockout.LockedUntilUtc).toLocaleString();
         },
+        // The code a kiosk (or any screen paired through the device flow) shows: approving it lets that screen act with the
+        // scopes of its OAuth client.
+        async approveDevice() {
+            const code = this.deviceCode.trim();
+            if (!code) {
+                return;
+            }
+            this.approvingDevice = true;
+            try {
+                await api.approveDevice(code);
+                this.deviceCode = "";
+                store.notify("Device approved - it is paired in a few seconds.", "success");
+            } catch (error) {
+                store.notify(error.status === 400 ? "That code is not valid, or it has expired." : `Could not approve the device: ${error.message}`, "error");
+            } finally {
+                this.approvingDevice = false;
+            }
+        },
         async unlockIp(lockout) {
             this.unlocking[lockout.Ip] = true;
             try {
@@ -344,6 +372,12 @@ export default {
     template: `
         <div>
             <h2>Credentials</h2>
+            <div class="deploy-form">
+                <h3>Authorize a device</h3>
+                <p style="margin-top:-4px;color:var(--text-muted,#888)">A screen with no keyboard (a kiosk) shows a code when it asks to be paired. Type it here to approve it: it then acts with the scopes of its OAuth client (Auth:OAuth:Clients in the configuration).</p>
+                <input v-model="deviceCode" placeholder="Code shown on the screen" style="width:260px" @keyup.enter="approveDevice" />
+                <button :disabled="approvingDevice || !deviceCode.trim()" @click="approveDevice">{{ approvingDevice ? 'Approving...' : 'Approve' }}</button>
+            </div>
             <div class="deploy-form">
                 <h3>Add credential</h3>
                 <label><input type="radio" value="Machine" v-model="newCredential.Kind" /> Machine (Edge/package token)</label>
@@ -359,14 +393,7 @@ export default {
                 </template>
                 <input v-else v-model="newCredentialPassword" type="password" placeholder="Password" style="width:180px" />
                 <label><input type="checkbox" v-model="newCredential.Enable" /> Enable</label>
-                <div class="scope-matrix">
-                    <div v-for="group in (newCredential.Kind === 'Token' ? tokenScopeCatalog : scopeCatalog)" :key="group.category" class="scope-group">
-                        <strong>{{ group.category }}</strong>
-                        <label v-for="s in group.scopes" :key="s.value" :title="s.description">
-                            <input type="checkbox" :value="s.value" v-model="newCredential.Scopes" /> {{ s.label }}
-                        </label>
-                    </div>
-                </div>
+                <role-scopes :cred="newCredential" :kind="newCredential.Kind" :roles="roles" :catalog="scopeCatalog" style="width:100%" />
                 <button :disabled="creating" @click="createCredential">{{ creating ? 'Adding...' : 'Add' }}</button>
             </div>
             <div class="deploy-form">
@@ -375,7 +402,8 @@ export default {
                     <li><strong>Machine</strong> — an Edge or package's token; stored encrypted (the Server can still decrypt it to hand back out when launching packages), shown once at creation/reset and never again.</li>
                     <li><strong>API token</strong> — for a script, a dashboard or a kiosk calling the Console APIs (never an Edge or a package). Generated by the Server as <code>omk_&lt;id&gt;_&lt;secret&gt;</code>, shown once, then only a hash is kept. It can expire, be disabled, or be rotated.</li>
                     <li><strong>Human</strong> — a console login; stored as a one-way hash, never shown or resubmitted once set.</li>
-                    <li><strong>Scopes</strong> — named permissions (hover a checkbox for details). Grant only what a credential actually needs - e.g. a read-only demo account gets just the *:read scopes.</li>
+                    <li><strong>Role</strong> — a ready-made set of scopes: Viewer (looks), Operator (also runs packages and messages), Administrator (everything a person can do). Untick a scope to take it off the role, tick one to add it; the account then follows the role if a newer Server changes it. Pick <em>Custom</em> to choose every scope yourself.</li>
+                    <li><strong>Scopes</strong> — named permissions (hover a checkbox for details). Grant only what a credential actually needs.</li>
                 </ul>
             </div>
             <div v-if="lockedIps.length > 0" class="deploy-form">
@@ -471,14 +499,7 @@ export default {
                                             <button type="button" @click="editResetKey = false; editNewPassword = ''">Cancel reset</button>
                                         </div>
                                         <label><input type="checkbox" v-model="editCredential.Enable" /> Enable</label>
-                                        <div class="scope-matrix">
-                                            <div v-for="group in (editCredential.Kind === 'Token' ? tokenScopeCatalog : scopeCatalog)" :key="group.category" class="scope-group">
-                                                <strong>{{ group.category }}</strong>
-                                                <label v-for="s in group.scopes" :key="s.value" :title="s.description">
-                                                    <input type="checkbox" :value="s.value" v-model="editCredential.Scopes" /> {{ s.label }}
-                                                </label>
-                                            </div>
-                                        </div>
+                                        <role-scopes :cred="editCredential" :kind="editCredential.Kind" :roles="roles" :catalog="scopeCatalog" />
                                         <div style="margin-top:8px;"><button :disabled="saving" @click="saveCredential">{{ saving ? 'Saving...' : 'Save' }}</button></div>
                                     </div>
                                 </div>

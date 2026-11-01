@@ -107,6 +107,30 @@ public static class CallerKeys
             IsEssential = true
         });
 
+    /// <summary>The cookie only the authorization endpoint reads, to know that a person is already signed in to this Server
+    /// when the Console (possibly on another site) sends the browser there. Lax, not Strict: it must come along on that
+    /// top-level navigation from another site; and limited to <c>/connect</c>, so no other request ever carries it.</summary>
+    public const string LoginCookieName = "orbitmesh_login";
+
+    public static void SetLoginCookie(this HttpResponse response, string token, TimeSpan lifetime) =>
+        response.Cookies.Append(LoginCookieName, token, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = response.HttpContext.Request.IsHttps,
+            SameSite = SameSiteMode.Lax,
+            Path = "/connect",
+            Expires = DateTimeOffset.UtcNow + lifetime,
+            IsEssential = true
+        });
+
+    public static void ClearLoginCookie(this HttpResponse response) =>
+        response.Cookies.Delete(LoginCookieName, new CookieOptions
+        {
+            Secure = response.HttpContext.Request.IsHttps,
+            SameSite = SameSiteMode.Lax,
+            Path = "/connect"
+        });
+
     public static void ClearSessionCookie(this HttpResponse response) =>
         response.Cookies.Delete(SessionCookieName, new CookieOptions
         {

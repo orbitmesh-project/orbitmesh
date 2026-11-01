@@ -8,8 +8,8 @@ const machineOnlyScopes = ["edge:connect", "package:connect"];
 const scopeCatalog = fullScopeCatalog
     .map((g) => ({ ...g, scopes: g.scopes.filter((s) => !machineOnlyScopes.includes(s.value)) }))
     .filter((g) => g.scopes.length > 0);
-const allScopes = scopeCatalog.flatMap((g) => g.scopes.map((s) => s.value));
-const readScopes = allScopes.filter((s) => s.endsWith(":read"));
+// The roles a person can have, until the Server's list arrives (it owns what each one holds).
+const personRoles = ["Viewer", "Operator", "Administrator"];
 
 // The configuration file's own spelling of a key (camelCase by default, but a hand-edited file may use
 // another casing): reusing it keeps this page from adding a second, differently-cased copy of a setting.
@@ -31,16 +31,18 @@ function write(obj, name, value) {
     obj[keyOf(obj, name)] = value;
 }
 
-// How a mapping's scopes are shown: everything, everything read-only, or an explicit list.
-function modeOf(scopes) {
-    if (scopes.includes("*")) {
-        return "all";
+// How a mapping is shown: a role, or "custom" (an explicit list of scopes). A mapping written before roles existed
+// as "*" is the Administrator role; saving it writes it that way.
+function modeOf(role, scopes) {
+    if (role) {
+        return role;
     }
-    const sameAsRead = scopes.length === readScopes.length && readScopes.every((s) => scopes.includes(s));
-    return sameAsRead ? "readonly" : "custom";
+    return scopes.includes("*") ? "Administrator" : "custom";
 }
-function scopesOf(mapping) {
-    return mapping.mode === "all" ? ["*"] : mapping.mode === "readonly" ? [...readScopes] : [...mapping.scopes];
+// What a mapping is saved as. A role mapping may still carry scopes added on top of its role by hand-editing the file; they are kept.
+function toConfig(mapping) {
+    const group = mapping.group.trim();
+    return mapping.mode === "custom" ? { group, scopes: [...mapping.scopes] } : { group, role: mapping.mode, scopes: [...mapping.scopes] };
 }
 
 const defaults = () => ({
@@ -52,9 +54,13 @@ const defaults = () => ({
 
 export default {
     data() {
-        return { store, scopeCatalog, form: defaults(), loading: false, saving: false, error: null, info: null, expandedMapping: null };
+        return { store, scopeCatalog, roles: [], form: defaults(), loading: false, saving: false, error: null, info: null, expandedMapping: null };
     },
     computed: {
+        roleNames() {
+            const fromServer = this.roles.filter((r) => r.ForPeople).map((r) => r.Name);
+            return fromServer.length > 0 ? fromServer : personRoles;
+        },
         redirectUri() {
             return `${String(store.orbitmeshServerUri).replace(/\/$/, "")}/rest/auth/oidc/callback`;
         },
@@ -71,6 +77,12 @@ export default {
             this.loading = true;
             this.error = null;
             try {
+                try {
+                    this.roles = await api.getRoles();
+                } catch {
+                    // The role names fall back to a built-in list; only "Custom..." from a role needs the Server's scopes.
+                    this.roles = [];
+                }
                 const config = await api.getServerConfiguration();
                 const auth = child(config, "auth");
                 const oidc = child(auth, "oidc");
@@ -92,7 +104,8 @@ export default {
                     groupsClaim: read(oidc, "groupsClaim", d.groupsClaim),
                     roleMappings: read(oidc, "roleMappings", []).map((m) => {
                         const scopes = read(m, "scopes", []);
-                        return { group: read(m, "group", ""), scopes: scopes.filter((s) => s !== "*"), mode: modeOf(scopes) };
+                        const role = read(m, "role", null);
+                        return { group: read(m, "group", ""), scopes: scopes.filter((s) => s !== "*"), mode: modeOf(role, scopes) };
                     })
                 };
             } catch (err) {
@@ -102,25 +115,28 @@ export default {
             }
         },
         addMapping() {
-            this.form.roleMappings.push({ group: "", scopes: [], mode: "readonly" });
+            this.form.roleMappings.push({ group: "", scopes: [], mode: "Viewer" });
             this.expandedMapping = this.form.roleMappings.length - 1;
         },
         removeMapping(index) {
             this.form.roleMappings.splice(index, 1);
             this.expandedMapping = null;
         },
-        // Taking "custom" over from a preset starts from what the preset granted.
+        // Taking "custom" over from a role starts from what the role granted; picking a role drops hand-picked scopes.
         setMode(mapping, mode) {
             if (mode === "custom" && mapping.mode !== "custom") {
-                mapping.scopes = mapping.mode === "all" ? [...allScopes] : [...readScopes];
+                const roleScopes = this.roles.find((r) => r.Name === mapping.mode)?.Scopes || [];
+                mapping.scopes = [...new Set([...roleScopes, ...mapping.scopes])];
+            } else if (mode !== "custom") {
+                mapping.scopes = [];
             }
             mapping.mode = mode;
         },
         mappingSummary(mapping) {
-            if (mapping.mode === "all") {
-                return "Administrator (all scopes)";
+            if (mapping.mode === "custom") {
+                return `${mapping.scopes.length} scope${mapping.scopes.length === 1 ? "" : "s"}`;
             }
-            return mapping.mode === "readonly" ? "Read-only" : `${mapping.scopes.length} scope${mapping.scopes.length === 1 ? "" : "s"}`;
+            return mapping.scopes.length > 0 ? `${mapping.scopes.length} more scope${mapping.scopes.length === 1 ? "" : "s"} added in the file` : "";
         },
         validate() {
             const f = this.form;
@@ -175,7 +191,7 @@ export default {
                 write(oidc, "requestedScopes", f.requestedScopes.split(/[\s,]+/).filter(Boolean));
                 write(oidc, "usernameClaim", f.usernameClaim.trim());
                 write(oidc, "groupsClaim", f.groupsClaim.trim());
-                write(oidc, "roleMappings", f.roleMappings.map((m) => ({ group: m.group.trim(), scopes: scopesOf(m) })));
+                write(oidc, "roleMappings", f.roleMappings.map(toConfig));
                 await api.setServerConfiguration(config);
                 this.info = "Saved. Role mappings apply right away (open sessions included); everything else takes effect once the Server restarts.";
                 await this.load();
@@ -225,14 +241,13 @@ export default {
 
             <div class="deploy-form sso-form">
                 <h3>Role mappings</h3>
-                <p class="muted" style="width:100%;margin:0;">A person gets the scopes of every mapping whose group they belong to, and is refused when none matches.</p>
+                <p class="muted" style="width:100%;margin:0;">A person gets the scopes of every mapping whose group they belong to (a role's, plus any added), and is refused when none matches.</p>
                 <p v-if="form.roleMappings.length === 0" class="empty" style="width:100%;margin:0;">No mapping yet.</p>
                 <div v-for="(mapping, index) in form.roleMappings" :key="index" class="sso-mapping">
                     <div class="sso-mapping-head">
                         <input v-model="mapping.group" placeholder="Group name" />
                         <select :value="mapping.mode" @change="setMode(mapping, $event.target.value)">
-                            <option value="all">Administrator (all scopes)</option>
-                            <option value="readonly">Read-only</option>
+                            <option v-for="role in roleNames" :key="role" :value="role">{{ role }}</option>
                             <option value="custom">Custom...</option>
                         </select>
                         <span class="muted">{{ mappingSummary(mapping) }}</span>

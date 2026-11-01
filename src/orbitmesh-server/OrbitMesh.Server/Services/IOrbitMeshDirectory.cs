@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using OrbitMesh.Server.Configuration;
+using OrbitMesh.Server.OAuth;
 using Microsoft.Extensions.Options;
 
 namespace OrbitMesh.Server.Services;
@@ -45,6 +46,10 @@ public interface IOrbitMeshDirectory
     /// <summary>The identity provider's groups for a single-sign-on session, null for any other caller.</summary>
     IReadOnlyList<string>? GetFederatedGroups(string? accessKey);
 
+    /// <summary>The id of the person's session a caller stands for: the session cookie's pseudo key, or an access token the
+    /// authorization server issued to a person. Null for anything else.</summary>
+    string? GetSessionId(string? accessKey);
+
     List<string> GetPackageNames();
 
     List<PackageDescription> GetPackagesList(string edgeName, bool includeAccessKey = false);
@@ -67,14 +72,17 @@ public sealed class OrbitMeshDirectory : IOrbitMeshDirectory
     private readonly ConcurrentDictionary<string, string> verifiedKeys = new();
     private const int MaxVerifiedKeys = 1024;
 
-    public OrbitMeshDirectory(IOptionsMonitor<OrbitMeshOptions> options, AccessKeyCipher cipher, SagaRegistry sagaRegistry, SessionStore sessions)
+    public OrbitMeshDirectory(IOptionsMonitor<OrbitMeshOptions> options, AccessKeyCipher cipher, SagaRegistry sagaRegistry, SessionStore sessions, OAuthTokenValidator oauth)
     {
         this.options = options;
         this.cipher = cipher;
         this.sagaRegistry = sagaRegistry;
         this.sessions = sessions;
+        this.oauth = oauth;
         options.OnChange(_ => verifiedKeys.Clear());
     }
+
+    private readonly OAuthTokenValidator oauth;
 
     public OrbitMeshOptions Current => options.CurrentValue;
 
@@ -101,16 +109,26 @@ public sealed class OrbitMeshDirectory : IOrbitMeshDirectory
             return CanAccess(caller, accessType);
         }
 
-        // A signed-in person's session is only good for the Console's own connections above - never for
-        // posing as an Edge, a package or the developer edge.
-        if (CallerKeys.IsSessionKey(accessKey))
+        // A signed-in person's session (or the access token issued for it) is only good for the Console's own connections
+        // above - never for posing as an Edge, a package or the developer edge.
+        if (GetSessionId(accessKey) != null)
         {
             return false;
         }
 
         if (edgeName.Equals(OrbitMeshDefaultNames.DeveloperEdgeName, StringComparison.OrdinalIgnoreCase))
         {
-            return CanAccess(caller, accessType) && caller.Scopes.Contains(OrbitMeshScope.Developer);
+            return CanAccess(caller, accessType) && caller.HasScope(OrbitMeshScope.Developer);
+        }
+
+        // An access token from the authorization server says exactly which Edge, or which package of which Edge, its holder
+        // is: it opens that one door and no other. (A script's or a kiosk's token has no such door - it uses the Console's.)
+        if (OAuthTokenValidator.LooksLikeJwt(accessKey))
+        {
+            return oauth.Validate(accessKey)?.DoorNames is { } names
+                && edgeName.Equals(names.EdgeName, StringComparison.OrdinalIgnoreCase)
+                && packageName.Equals(names.PackageName, StringComparison.OrdinalIgnoreCase)
+                && CanAccess(caller, accessType);
         }
 
         // An API token is for scripts and dashboards calling the Console's APIs: never an Edge or a package,
@@ -157,11 +175,25 @@ public sealed class OrbitMeshDirectory : IOrbitMeshDirectory
             return sessions.TryGetById(CallerKeys.SessionIdOf(accessKey)) is { } session ? CredentialForSession(session) : null;
         }
 
+        // An access token issued to a person is only a proof that their session exists: what they may do is whatever that
+        // session may do right now, exactly as for the cookie.
+        if (GetSessionId(accessKey) is { } personSessionId)
+        {
+            return sessions.TryGetById(personSessionId) is { } personSession ? CredentialForSession(personSession) : null;
+        }
+
         // Something shaped like an API token is only ever checked as one: found by its public id, verified by its
         // hash, refused once expired. It never falls through to the Machine/Human comparison below.
         if (ApiTokens.TryParse(accessKey, out var tokenId))
         {
             return ResolveToken(accessKey, tokenId);
+        }
+
+        // Likewise an access token from the Server's own authorization server: checked as one (signature, lifetime, still
+        // configured) and nothing else; what its holder may do is the credential the configuration assigns to it.
+        if (OAuthTokenValidator.LooksLikeJwt(accessKey))
+        {
+            return oauth.Validate(accessKey) is { } identity ? oauth.CredentialFor(identity) : null;
         }
 
         var cacheKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(accessKey)));
@@ -220,9 +252,20 @@ public sealed class OrbitMeshDirectory : IOrbitMeshDirectory
     }
 
     public IReadOnlyList<string>? GetFederatedGroups(string? accessKey) =>
-        CallerKeys.IsSessionKey(accessKey) && sessions.TryGetById(CallerKeys.SessionIdOf(accessKey), touch: false) is { IsFederated: true } session
+        sessions.TryGetById(GetSessionId(accessKey), touch: false) is { IsFederated: true } session
             ? session.Groups
             : null;
+
+    public string? GetSessionId(string? accessKey)
+    {
+        if (CallerKeys.IsSessionKey(accessKey))
+        {
+            return CallerKeys.SessionIdOf(accessKey);
+        }
+        return OAuthTokenValidator.LooksLikeJwt(accessKey) && oauth.Validate(accessKey) is { Kind: OAuthSubjectKind.Person } identity
+            ? identity.SessionId
+            : null;
+    }
 
     // A Human credential has no AccessKey to present any more: people sign in with a password and carry a
     // session (see AuthController). Only a hash from before that (AccessKeyHasher, a PBKDF2 of the SHA-1 the
@@ -235,8 +278,9 @@ public sealed class OrbitMeshDirectory : IOrbitMeshDirectory
     // credentials keep working until OrbitMeshConfigWriter's startup migration re-encrypts them.
     private bool MatchesAccessKey(CredentialOptions credential, string presentedAccessKey)
     {
-        // A token's stored value is a hash of its key, so comparing it as a key would let the hash itself in.
-        if (credential.Kind == CredentialKind.Token)
+        // A token's stored value is a hash of its key, so comparing it as a key would let the hash itself in. A Client
+        // credential has no key at all (an empty one must never match anything).
+        if (credential.Kind is CredentialKind.Token or CredentialKind.Client)
         {
             return false;
         }
@@ -277,7 +321,7 @@ public sealed class OrbitMeshDirectory : IOrbitMeshDirectory
         // to this hub/API family in the first place (e.g. Enable=true but zero Scopes assigned).
         return accessType switch
         {
-            OrbitMeshAccessType.Controller or OrbitMeshAccessType.Management => credential.Scopes.Count > 0,
+            OrbitMeshAccessType.Controller or OrbitMeshAccessType.Management => credential.EffectiveScopes.Count > 0,
             _ => true
         };
     }

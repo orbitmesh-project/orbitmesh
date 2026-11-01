@@ -140,7 +140,7 @@ public sealed class AccountLifecycleTests(ServerFixture server) : IClassFixture<
         var file = await File.ReadAllTextAsync(Path.Combine(server.ContentRoot, "appsettings.json"));
         Assert.DoesNotContain(password, file, StringComparison.Ordinal);
         var stored = (string)server.ReadConfigurationFile()["OrbitMesh"]!["credentials"]!.AsArray().Single(c => (string?)c!["name"] == "newcomer")!["accessKey"]!;
-        Assert.StartsWith("PWD$600000$", stored, StringComparison.Ordinal);
+        Assert.StartsWith("ARGON2ID$", stored, StringComparison.Ordinal);
         await ServerFixture.EventuallyAsync(() => server.Options.CurrentValue.Credentials.Any(c => c.Name == "newcomer"), "the new account should have been reloaded");
         using var signIn = await api.LoginAsync("newcomer", password);
         Assert.Equal(HttpStatusCode.OK, signIn.StatusCode);
@@ -179,7 +179,7 @@ public sealed class AccountLifecycleTests(ServerFixture server) : IClassFixture<
         {
             var stored = (string)credential!["accessKey"]!;
             var kind = (string)credential["kind"]!;
-            Assert.True(kind == "Human" ? stored.StartsWith("PWD$", StringComparison.Ordinal) || stored.StartsWith("PBKDF2$", StringComparison.Ordinal) : stored.StartsWith("ENC$", StringComparison.Ordinal),
+            Assert.True(kind == "Human" ? stored.StartsWith("ARGON2ID$", StringComparison.Ordinal) || stored.StartsWith("PWD$", StringComparison.Ordinal) ||stored.StartsWith("PBKDF2$", StringComparison.Ordinal) : stored.StartsWith("ENC$", StringComparison.Ordinal),
                 $"'{(string)credential["name"]!}' ({kind}) holds an unprotected secret");
         }
     }
@@ -203,7 +203,7 @@ public sealed class AccountLifecycleTests(ServerFixture server) : IClassFixture<
 
         Assert.Equal(HttpStatusCode.OK, signIn.StatusCode);
         await ServerFixture.EventuallyAsync(
-            () => server.Options.CurrentValue.Credentials.Single(c => c.Name == legacy.Name).AccessKey.StartsWith("PWD$600000$", StringComparison.Ordinal),
+            () => server.Options.CurrentValue.Credentials.Single(c => c.Name == legacy.Name).AccessKey.StartsWith("ARGON2ID$", StringComparison.Ordinal),
             "the hash should have been upgraded at the first sign-in");
         // After: the derived key is no longer a bearer token, the password still signs in.
         using var withOldKeyAfter = await api.GetAsync(Doors.ConsumerGate, Caller.Key(Doors.Consumer, oldDerivedKey));

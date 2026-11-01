@@ -25,6 +25,15 @@ public static class HubContextExtensions
         context.Items[OrbitMeshHeaderNames.AccessKey] = http == null
             ? null
             : CallerKeys.FromRequest(http.Request, http.RequestServices.GetRequiredService<SessionStore>(), out _);
+
+        // An Edge's or a package's access token names its holder: no EdgeName/PackageName need be sent (one that is sent
+        // is still checked against it by the door).
+        if (string.IsNullOrEmpty(context.GetEdgeName()) && string.IsNullOrEmpty(context.GetPackageName())
+            && http?.RequestServices.GetService<OAuth.OAuthTokenValidator>()?.Validate(context.GetAccessKey())?.DoorNames is { } names)
+        {
+            context.Items[OrbitMeshHeaderNames.EdgeName] = names.EdgeName;
+            context.Items[OrbitMeshHeaderNames.PackageName] = names.PackageName;
+        }
         context.Items[OrbitMeshHeaderNames.OrbitMeshClientVersion] = Get(OrbitMeshHeaderNames.OrbitMeshClientVersion);
         context.Items[OrbitMeshHeaderNames.OrbitMeshClientType] = Get(OrbitMeshHeaderNames.OrbitMeshClientType);
         context.Items[OrbitMeshHeaderNames.PackageVersion] = Get(OrbitMeshHeaderNames.PackageVersion);

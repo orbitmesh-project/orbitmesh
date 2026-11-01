@@ -4,6 +4,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions match `<Versio
 `OrbitMesh.Edge.csproj`, which is what's reported to the update server (see
 `Services/EdgeSelfUpdater.cs` and `Services/EdgeUpdateCheckService.cs`).
 
+## [1.2.0]
+
+Needs Server 1.6.0 or later for the key-pair mode; the AccessKey mode is unchanged.
+
+### Added
+
+- **Key-pair mode**: with `Edge:OrbitMeshAccessKey` empty (the default for a new install) the Edge creates a key pair on first
+  start (`edge-key.pem`, readable by the service account only), asks to be approved with the public half, and connects with
+  short-lived access tokens obtained from the Server. No secret is shared or stored. It renews the token on the open
+  connection, connects again whenever the Server closes the connection (with a pause that grows to a minute), and obtains a
+  token for each package it starts. An AccessKey that is configured keeps the old behaviour.
+
+### Changed
+
+- The package's AccessKey (fourth argument) is never written to the log.
+- Downloads of a package's zip use the Edge's access token in key-pair mode.
+- `Edge:OrbitMeshAccessKey` is no longer required.
+
 ## [1.1.9]
 
 ### Fixed

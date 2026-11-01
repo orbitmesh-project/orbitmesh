@@ -28,6 +28,7 @@ public sealed class EnrollmentController(IPendingEdgeRegistry pendingEdgeRegistr
     private const int MaxPlatformLength = 32;
     private const int MinSecretLength = 32;
     private const int MaxSecretLength = 128;
+    private const int MaxPublicKeyLength = 1024;
 
     [HttpPost]
     [RequestSizeLimit(4096)]
@@ -65,9 +66,15 @@ public sealed class EnrollmentController(IPendingEdgeRegistry pendingEdgeRegistr
             return new EnrollStatusResponse(EnrollmentStatus.Rejected, null);
         }
 
+        // An Edge that proves itself with a key pair sends its public key: it must be a usable one, and a small one.
+        if (request.PublicKey != null && (request.PublicKey.Length > MaxPublicKeyLength || !OAuth.OAuthClientSynchronizer.TryKeySet(request.PublicKey, out _)))
+        {
+            return BadRequest("PublicKey must be an RSA public key as a JSON Web Key.");
+        }
+
         var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "?";
         var edgeName = Truncate(request.EdgeName.Trim(), MaxEdgeNameLength);
-        var result = pendingEdgeRegistry.Enroll(instanceId, edgeName, Truncate(request.MachineName, MaxMachineNameLength), Truncate(request.Platform, MaxPlatformLength), remoteIp, secretHash);
+        var result = pendingEdgeRegistry.Enroll(instanceId, edgeName, Truncate(request.MachineName, MaxMachineNameLength), Truncate(request.Platform, MaxPlatformLength), remoteIp, secretHash, request.PublicKey);
         switch (result.Outcome)
         {
             case EnrollOutcome.TooMany:
@@ -95,7 +102,8 @@ public sealed class EnrollmentController(IPendingEdgeRegistry pendingEdgeRegistr
 
     private static EnrollStatusResponse ToResponse(EnrollResult result) => result.Outcome switch
     {
-        EnrollOutcome.Approved => new EnrollStatusResponse(EnrollmentStatus.Approved, result.AccessKey, result.EdgeName),
+        // An Edge that enrolled with a public key is approved with no AccessKey: it just connects, proving itself with its key.
+        EnrollOutcome.Approved => new EnrollStatusResponse(EnrollmentStatus.Approved, string.IsNullOrEmpty(result.AccessKey) ? null : result.AccessKey, result.EdgeName),
         EnrollOutcome.Pending => new EnrollStatusResponse(EnrollmentStatus.Pending, null),
         _ => new EnrollStatusResponse(EnrollmentStatus.Unknown, null)
     };

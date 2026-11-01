@@ -164,6 +164,8 @@ public sealed class ServerSelfUpdater(
             }
         }
 
+        PreserveAuthorizationServerState(liveDir, stagingDir);
+
         var packagesDir = Path.GetFullPath(options.CurrentValue.PackagesRootDirectory, liveDir + Path.DirectorySeparatorChar);
         if (Directory.Exists(packagesDir) && IsWithin(liveDir, packagesDir))
         {
@@ -178,6 +180,48 @@ public sealed class ServerSelfUpdater(
             // swap, ...) - a retry's "wipe any leftover staging dir" start-over would otherwise take
             // the only copy down with it.
             CopyDirectoryRecursive(packagesDir, destination);
+        }
+    }
+
+    // data/ holds the authorization server's signing and encryption keys and its token database (see OAuth/OAuthKeyMaterial),
+    // and the Console's sessions.
+    // Nothing there is precious - lose it and every client asks for new tokens - but it is cheap to keep, and keeping it means an
+    // update does not log every kiosk out or stop every package from renewing. The keys are plain files; the database is open
+    // (and in WAL mode) while the Server runs, so it is copied with SQLite's own online backup, never file by file.
+    private void PreserveAuthorizationServerState(string liveDir, string stagingDir)
+    {
+        var liveData = Path.Combine(liveDir, "data");
+        if (!Directory.Exists(liveData))
+        {
+            return;
+        }
+        var stagedData = Path.Combine(stagingDir, "data");
+        Directory.CreateDirectory(stagedData);
+        foreach (var fileName in new[] { "signing.pem", "encryption.key", "sessions.json" })
+        {
+            var source = Path.Combine(liveData, fileName);
+            if (File.Exists(source))
+            {
+                File.Copy(source, Path.Combine(stagedData, fileName), overwrite: true);
+            }
+        }
+        var liveDatabase = Path.Combine(liveData, "openiddict.db");
+        if (!File.Exists(liveDatabase))
+        {
+            return;
+        }
+        try
+        {
+            using var source = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={liveDatabase}");
+            using var destination = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(stagedData, "openiddict.db")}");
+            source.Open();
+            destination.Open();
+            source.BackupDatabase(destination);
+        }
+        catch (Exception ex)
+        {
+            // Not worth blocking an update for: the clients simply obtain new tokens.
+            logger.LogWarning(ex, "Could not carry the authorization server's token database over to the update - clients will ask for new tokens.");
         }
     }
 
