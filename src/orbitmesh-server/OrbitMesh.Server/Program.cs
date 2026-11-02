@@ -243,9 +243,53 @@ app.Use(async (context, next) =>
     await next(context);
 });
 
-app.UseRouting();
-
 var orbitmeshOptions = app.Services.GetRequiredService<IOptionsMonitor<OrbitMeshOptions>>().CurrentValue;
+
+// A bare "/console-next" (no trailing slash) serves index.html fine, but its relative asset hrefs then
+// resolve against the site root instead of "/console-next/" - redirect to add the slash.
+app.Use(async (context, next) =>
+{
+    var requestPath = context.Request.Path;
+    var matchedFileServer = orbitmeshOptions.FileServers.FirstOrDefault(fs =>
+        fs.Enable && requestPath.Equals(fs.Path, StringComparison.OrdinalIgnoreCase));
+    if (matchedFileServer != null)
+    {
+        context.Response.Redirect(requestPath.Value + "/" + context.Request.QueryString);
+        return;
+    }
+    await next(context);
+});
+
+// An entry whose folder is missing is skipped, and its path then answers 403 like any unknown path: say so, with the
+// folder as the Server resolves it (a relative PhysicalPath is relative to the working directory, not to the executable).
+// Sites are mapped once, at startup, so a folder that appears later is only picked up by a restart.
+foreach (var missing in orbitmeshOptions.FileServers.Where(fs => fs.Enable && !Directory.Exists(fs.PhysicalPath)))
+{
+    app.Logger.LogWarning(
+        "File server '{Path}' is not served: its folder '{PhysicalPath}' does not exist (looked for {FullPath}). Requests to it get 403 until the folder exists and the Server is restarted.",
+        missing.Path, missing.PhysicalPath, Path.GetFullPath(missing.PhysicalPath));
+}
+
+var staticSites = orbitmeshOptions.FileServers
+    .Where(fs => fs.Enable && Directory.Exists(fs.PhysicalPath))
+    .Select(fs => (Site: fs, Provider: new PhysicalFileProvider(Path.GetFullPath(fs.PhysicalPath))))
+    .ToList();
+
+// The page a directory URL stands for ("/kiosk/" -> "/kiosk/index.html"). This has to run before UseRouting: the middleware
+// does nothing once routing has selected an endpoint, and a directory URL looks like no file, so the default-deny catch-all
+// below matches it - the site's own index page would then answer 403 while "/kiosk/index.html" answers 200.
+foreach (var (fileServer, fileProvider) in staticSites)
+{
+    // DefaultFilesMiddleware looks up its DefaultFileNames candidates by exact path (not a case-insensitive
+    // directory scan), so on a case-sensitive filesystem (Linux) "default.html" never matches an actual
+    // "Default.html" on disk - only ever surfaced on Windows/NTFS, where a lookup is case-insensitive
+    // regardless. The original console ships as "Default.html", hence the extra candidate below.
+    var defaultFilesOptions = new DefaultFilesOptions { FileProvider = fileProvider, RequestPath = fileServer.Path };
+    defaultFilesOptions.DefaultFileNames.Add("Default.html");
+    app.UseDefaultFiles(defaultFilesOptions);
+}
+
+app.UseRouting();
 
 // CORS must run here - before authorization - so that browser CORS preflight
 // (OPTIONS) requests to /rest are short-circuited by the CORS middleware itself. If it ran later,
@@ -267,36 +311,13 @@ app.UseWhen(
 app.UseMiddleware<OAuthRedirectRegistrationMiddleware>();
 app.UseAuthentication();
 
-// A bare "/console-next" (no trailing slash) serves index.html fine, but its relative asset hrefs then
-// resolve against the site root instead of "/console-next/" - redirect to add the slash.
-app.Use(async (context, next) =>
-{
-    var requestPath = context.Request.Path;
-    var matchedFileServer = orbitmeshOptions.FileServers.FirstOrDefault(fs =>
-        fs.Enable && requestPath.Equals(fs.Path, StringComparison.OrdinalIgnoreCase));
-    if (matchedFileServer != null)
-    {
-        context.Response.Redirect(requestPath.Value + "/" + context.Request.QueryString);
-        return;
-    }
-    await next(context);
-});
-
 // A FileServers entry marked LocalhostOnly answers only the machine it runs on - for its own assets too, so this
 // must run before the static files below. (Static files are public otherwise; everything else is an endpoint,
 // authorized further down.)
 app.UseMiddleware<FileServerGateMiddleware>();
 
-foreach (var fileServer in orbitmeshOptions.FileServers.Where(fs => fs.Enable && Directory.Exists(fs.PhysicalPath)))
+foreach (var (fileServer, fileProvider) in staticSites)
 {
-    var fileProvider = new PhysicalFileProvider(Path.GetFullPath(fileServer.PhysicalPath));
-    // DefaultFilesMiddleware looks up its DefaultFileNames candidates by exact path (not a case-insensitive
-    // directory scan), so on a case-sensitive filesystem (Linux) "default.html" never matches an actual
-    // "Default.html" on disk - only ever surfaced on Windows/NTFS, where a lookup is case-insensitive
-    // regardless. The original console ships as "Default.html", hence the extra candidate below.
-    var defaultFilesOptions = new DefaultFilesOptions { FileProvider = fileProvider, RequestPath = fileServer.Path };
-    defaultFilesOptions.DefaultFileNames.Add("Default.html");
-    app.UseDefaultFiles(defaultFilesOptions);
     app.UseStaticFiles(new StaticFileOptions
     {
         FileProvider = fileProvider,

@@ -141,8 +141,9 @@ public static class OAuthEndpoints
         return SignIn(principal);
     }
 
-    private static async Task<IResult> Verify(HttpContext http, IOptionsMonitor<OrbitMeshOptions> options)
+    private static async Task<IResult> Verify(HttpContext http, IOptionsMonitor<OrbitMeshOptions> options, ILoggerFactory loggerFactory)
     {
+        var logger = loggerFactory.CreateLogger("OrbitMesh.Server.OAuth.DeviceFlow");
         var request = http.GetOpenIddictServerRequest()!;
         if (string.IsNullOrEmpty(request.UserCode))
         {
@@ -151,6 +152,8 @@ public static class OAuthEndpoints
         var result = await http.AuthenticateAsync(Scheme);
         if (!result.Succeeded || result.Principal == null)
         {
+            // (The code itself is not logged: it is a secret for as long as it is valid.)
+            logger.LogWarning("A device code was refused: the code is unknown, has expired or was already used ({Failure}).", result.Failure?.Message ?? "no reason given");
             return Results.BadRequest("That code is not valid, or it has expired.");
         }
 
@@ -159,6 +162,9 @@ public static class OAuthEndpoints
         var client = options.CurrentValue.Auth.OAuth.Clients.FirstOrDefault(c => c.Enable && c.AllowDeviceFlow && c.ClientId.Equals(clientId, StringComparison.Ordinal));
         if (client == null)
         {
+            logger.LogWarning(
+                "A device code was refused: it names the client '{ClientId}', which is not an enabled client with AllowDeviceFlow (configured: {Configured}).",
+                clientId, string.Join(", ", options.CurrentValue.Auth.OAuth.Clients.Select(c => $"'{c.ClientId}' enable={c.Enable} allowDeviceFlow={c.AllowDeviceFlow}")));
             return Results.BadRequest("That code does not belong to a client that may use the device flow.");
         }
         var principal = Principal(client.ClientId, "client", null, null);

@@ -3,6 +3,13 @@
 Format: [Keep a Changelog](https://keepachangelog.com/). Versions match the `VERSION` file at
 the root of this project, bumped by `cicd/release-static-site.ps1`.
 
+## [1.5.1]
+
+### Changed
+
+- Authorizing a device shows the Server's own reason when it refuses the code (an unknown or expired code, or a client that may not
+  use the device flow) instead of always saying the code is not valid.
+
 ## [1.5.0]
 
 Needs Server 1.6.0 or later (the authorization server and roles); an older Server only works with the previous Console.

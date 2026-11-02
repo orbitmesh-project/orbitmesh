@@ -354,7 +354,9 @@ export default {
                 this.deviceCode = "";
                 store.notify("Device approved - it is paired in a few seconds.", "success");
             } catch (error) {
-                store.notify(error.status === 400 ? "That code is not valid, or it has expired." : `Could not approve the device: ${error.message}`, "error");
+                // The Server says which of its reasons it is (an unknown or expired code, or a client that may not use the device flow).
+                const reason = error.status === 400 ? String(error.message || "").replace(/^"|"$/g, "") : "";
+                store.notify(reason || (error.status === 400 ? "That code is not valid, or it has expired." : `Could not approve the device: ${error.message}`), "error");
             } finally {
                 this.approvingDevice = false;
             }

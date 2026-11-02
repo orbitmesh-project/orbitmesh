@@ -4,6 +4,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions match `<Versio
 `OrbitMesh.Server.csproj`, which is what's reported to the update server (see
 `Services/ServerSelfUpdater.cs` and `Services/UpdateCheckService.cs`).
 
+## [1.6.1]
+
+### Fixed
+
+- **A static site that is not a single-page app answered 403 at the address of its folder** (`/kiosk/`, while `/kiosk/index.html`
+  was served): the default-deny catch-all matched the directory URL, and the default-page middleware, which does nothing once
+  routing has chosen an endpoint, never rewrote it to `index.html`. It now runs before routing. Single-page apps were not affected
+  (they have their own fallback), nor were direct file URLs. Since 1.4.1.
+
+### Added
+
+- **A warning at startup for a file server whose folder is missing**: a `FileServers` entry whose `PhysicalPath` does not exist is
+  skipped, and its path then answers 403 like any unknown path; the log now names the folder as the Server resolves it (a relative
+  path is relative to the working directory) instead of saying nothing.
+- **A warning when a device code is refused** (`/connect/verify`): the log says whether the code is unknown, expired or already used,
+  or names a client that may not use the device flow (and which clients are configured). The code itself is never logged.
+
 ## [1.6.0]
 
 First part of the v2 security architecture (docs/adr/0001-v2-security-architecture.md). Everything here is additive: the

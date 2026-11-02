@@ -4,7 +4,8 @@ using OrbitMesh.Server.Tests.Harness;
 
 namespace OrbitMesh.Server.Tests;
 
-/// <summary>A server with two static sites: one open to everybody, one for the local machine only.</summary>
+/// <summary>A server with static sites: one open to everybody, one for the local machine only (both single-page apps), and
+/// the same two as plain sites (no client-side routing, like the kiosk), whose only page is the folder's index.html.</summary>
 public sealed class SitesServer : ServerFixture
 {
     public const string IndexHtml = "<html><body>the index</body></html>";
@@ -12,7 +13,7 @@ public sealed class SitesServer : ServerFixture
     protected override void Customize(JsonObject orbitmesh)
     {
         var root = Path.GetDirectoryName(orbitmesh["packagesRootDirectory"]!.GetValue<string>())!;
-        foreach (var name in new[] { "open", "private" })
+        foreach (var name in new[] { "open", "private", "plain", "plain-private" })
         {
             var directory = Path.Combine(root, "sites", name);
             Directory.CreateDirectory(directory);
@@ -22,7 +23,9 @@ public sealed class SitesServer : ServerFixture
         orbitmesh["fileServers"] = new JsonArray
         {
             new JsonObject { ["enable"] = true, ["path"] = "/open", ["physicalPath"] = Path.Combine(root, "sites", "open"), ["isSpa"] = true, ["localhostOnly"] = false },
-            new JsonObject { ["enable"] = true, ["path"] = "/private", ["physicalPath"] = Path.Combine(root, "sites", "private"), ["isSpa"] = true, ["localhostOnly"] = true }
+            new JsonObject { ["enable"] = true, ["path"] = "/private", ["physicalPath"] = Path.Combine(root, "sites", "private"), ["isSpa"] = true, ["localhostOnly"] = true },
+            new JsonObject { ["enable"] = true, ["path"] = "/plain", ["physicalPath"] = Path.Combine(root, "sites", "plain"), ["isSpa"] = false, ["localhostOnly"] = false },
+            new JsonObject { ["enable"] = true, ["path"] = "/plain-private", ["physicalPath"] = Path.Combine(root, "sites", "plain-private"), ["isSpa"] = false, ["localhostOnly"] = true }
         };
     }
 }
@@ -57,6 +60,36 @@ public sealed class FileServerTests(SitesServer server) : IClassFixture<SitesSer
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(SitesServer.IndexHtml, await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task A_plain_site_serves_its_index_page_at_the_address_of_its_folder()
+    {
+        var api = server.CreateApi();
+
+        using var folder = await api.GetAsync("plain/", Nobody);
+        using var file = await api.GetAsync("plain/index.html", Nobody);
+        using var unknown = await api.GetAsync("plain/no-such-page", Nobody);
+
+        Assert.Equal(HttpStatusCode.OK, folder.StatusCode);
+        Assert.Equal(SitesServer.IndexHtml, await folder.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.OK, file.StatusCode);
+        // Nothing falls back to the index page here: that is what a single-page app asks for.
+        Assert.Equal(HttpStatusCode.Forbidden, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_localhost_only_plain_site_serves_its_index_page_to_the_local_machine_only()
+    {
+        var remote = server.CreateApi();
+        var local = Local();
+
+        using var fromLocal = await local.GetAsync("plain-private/", Nobody);
+        using var fromRemote = await remote.GetAsync("plain-private/", Nobody);
+
+        Assert.Equal(HttpStatusCode.OK, fromLocal.StatusCode);
+        Assert.Equal(SitesServer.IndexHtml, await fromLocal.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Forbidden, fromRemote.StatusCode);
     }
 
     [Fact]
