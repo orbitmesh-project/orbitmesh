@@ -106,6 +106,12 @@ export const dismissPendingEdge = (instanceId) => del(`edges/pending/${enc(insta
 export const getLockedOutIps = () => get("security/lockouts");
 export const unlockIp = (ip) => del(`security/lockouts/${enc(ip)}`);
 
+// The OAuth clients (Auth:OAuth:Clients: scripts, dashboards, kiosks) and the screens paired to them through the device flow:
+// [{ ClientId, Description, Enable, AllowDeviceFlow, HasKey, Scopes, Devices: [{ Id, PairedUtc, LastSeenUtc, ExpiresUtc }] }].
+export const getOAuthClients = () => get("oauth/clients");
+// Ends the pairing of a screen: it asks to be paired again once its current access token runs out (a few minutes).
+export const revokeDevice = (id) => del(`oauth/devices/${enc(id)}`);
+
 // Packages
 export const getPackageInstances = (edgeName) => get(`edges/${enc(edgeName)}/packages`);
 export const getPackageInstance = (edgeName, packageName) => get(`edges/${enc(edgeName)}/packages/${enc(packageName)}`);

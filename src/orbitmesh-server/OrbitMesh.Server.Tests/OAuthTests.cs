@@ -401,6 +401,84 @@ public sealed class OAuthTests(OAuthServer server) : IClassFixture<OAuthServer>
     }
 
     [Fact]
+    public async Task A_paired_screen_is_listed_and_ending_its_pairing_stops_it_renewing()
+    {
+        var api = server.CreateApi();
+        var http = api.Http;
+        var admin = await api.SignInAsync(Accounts.Admin.Name, Accounts.Admin.Password);
+        var started = await OAuthKit.PostAsync(http, "/connect/device", new() { ["client_id"] = OAuthServer.Kiosk, ["scope"] = "offline_access" });
+        var deviceCode = started.Body!["device_code"]!.GetValue<string>();
+        var userCode = started.Body["user_code"]!.GetValue<string>();
+
+        async Task<JsonNode?> Kiosk()
+        {
+            using var response = await api.GetAsync("rest/management/oauth/clients", Caller.Session(admin));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var clients = JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsArray();
+            return clients.Single(c => (string?)c!["ClientId"] == OAuthServer.Kiosk);
+        }
+
+        // A code nobody has approved is not a paired screen (other tests of this class pair some of their own).
+        async Task<List<string>> Paired() => (await Kiosk())!["Devices"]!.AsArray().Select(d => (string)d!["Id"]!).ToList();
+        var before = await Paired();
+
+        var approved = await OAuthKit.PostAsync(http, "/connect/verify", new() { ["user_code"] = userCode }, r => AsConsole(r, admin));
+        Assert.True(approved.Status is >= 200 and < 300, approved.Raw);
+        await Task.Delay(TimeSpan.FromSeconds(6)); // the polling interval the Server asks for
+        var tokens = await OAuthKit.PostAsync(http, "/connect/token", new()
+        {
+            ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code", ["device_code"] = deviceCode, ["client_id"] = OAuthServer.Kiosk
+        });
+        Assert.Equal(200, tokens.Status);
+
+        var listed = (await Kiosk())!;
+        Assert.True((bool)listed["AllowDeviceFlow"]!);
+        var added = listed["Devices"]!.AsArray().Where(d => !before.Contains((string)d!["Id"]!)).ToList();
+        var device = Assert.Single(added)!;
+        Assert.NotNull(device["PairedUtc"]);
+        Assert.NotNull(device["ExpiresUtc"]);
+
+        using var ended = await api.SendAsync(HttpMethod.Delete, $"rest/management/oauth/devices/{device["Id"]}", Caller.Session(admin));
+        Assert.Equal(HttpStatusCode.OK, ended.StatusCode);
+        Assert.Equal(before, await Paired());
+
+        var renewed = await OAuthKit.PostAsync(http, "/connect/token", new()
+        {
+            ["grant_type"] = "refresh_token", ["refresh_token"] = tokens.Refresh!, ["client_id"] = OAuthServer.Kiosk
+        });
+        Assert.Equal(400, renewed.Status);
+    }
+
+    [Fact]
+    public async Task Pairings_are_for_whoever_manages_credentials_and_only_for_screens()
+    {
+        var api = server.CreateApi();
+        var reader = await api.SignInAsync(Accounts.RoleViewer.Name, Accounts.RoleViewer.Password); // looks, holds no credentials scope
+        var viewer = await api.SignInAsync(Accounts.Viewer.Name, Accounts.Viewer.Password); // every read scope, but manages nothing
+        var admin = await api.SignInAsync(Accounts.Admin.Name, Accounts.Admin.Password);
+
+        using var list = await api.GetAsync("rest/management/oauth/clients", Caller.Session(reader));
+        using var end = await api.SendAsync(HttpMethod.Delete, "rest/management/oauth/devices/not-a-device", Caller.Session(viewer));
+        using var unknown = await api.SendAsync(HttpMethod.Delete, "rest/management/oauth/devices/not-a-device", Caller.Session(admin));
+
+        Assert.Equal(HttpStatusCode.Forbidden, list.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, end.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_unknown_device_code_is_refused_as_not_valid_not_as_a_client_problem()
+    {
+        var api = server.CreateApi();
+        var admin = await api.SignInAsync(Accounts.Admin.Name, Accounts.Admin.Password);
+
+        var refused = await OAuthKit.PostAsync(api.Http, "/connect/verify", new() { ["user_code"] = "0000-0000-0000" }, r => AsConsole(r, admin));
+
+        Assert.Equal(400, refused.Status);
+        Assert.Contains("not valid, or it has expired", refused.Raw);
+    }
+
+    [Fact]
     public async Task A_client_that_may_not_use_the_device_flow_cannot_start_it()
     {
         var response = await OAuthKit.PostAsync(server.CreateApi().Http, "/connect/device", new() { ["client_id"] = OAuthServer.Script });

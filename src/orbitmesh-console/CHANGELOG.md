@@ -3,6 +3,16 @@
 Format: [Keep a Changelog](https://keepachangelog.com/). Versions match the `VERSION` file at
 the root of this project, bumped by `cicd/release-static-site.ps1`.
 
+## [1.5.2]
+
+Needs Server 1.6.2 or later for the new list.
+
+### Added
+
+- **OAuth clients and paired screens** on the Credentials page, under "Authorize a device": each client of `Auth:OAuth:Clients` (how it
+  signs in, its scopes, enabled or not) and, under a client that uses the device flow, each screen paired to it, with when it was paired,
+  last renewed and until when it can renew itself. **End pairing** (with a confirmation) makes the screen ask to be paired again.
+
 ## [1.5.1]
 
 ### Changed

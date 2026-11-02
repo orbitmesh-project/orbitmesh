@@ -150,7 +150,8 @@ public static class OAuthEndpoints
             return Results.BadRequest("A user_code is required.");
         }
         var result = await http.AuthenticateAsync(Scheme);
-        if (!result.Succeeded || result.Principal == null)
+        // An unknown, expired or used code does not fail the authentication: it succeeds with a principal that holds nothing.
+        if (!result.Succeeded || result.Principal == null || !result.Principal.Claims.Any())
         {
             // (The code itself is not logged: it is a secret for as long as it is valid.)
             logger.LogWarning("A device code was refused: the code is unknown, has expired or was already used ({Failure}).", result.Failure?.Message ?? "no reason given");
@@ -158,13 +159,15 @@ public static class OAuthEndpoints
         }
 
         // The code names the client that asked for it; the screen then acts as that client, with that client's scopes.
-        var clientId = result.Principal.GetPresenters().FirstOrDefault() ?? string.Empty;
+        // (The presenter is how OpenIddict names the client that asked for the code; the client_id claim says the same.)
+        var clientId = result.Principal.GetPresenters().FirstOrDefault() ?? result.Principal.GetClaim(Claims.ClientId) ?? string.Empty;
         var client = options.CurrentValue.Auth.OAuth.Clients.FirstOrDefault(c => c.Enable && c.AllowDeviceFlow && c.ClientId.Equals(clientId, StringComparison.Ordinal));
         if (client == null)
         {
             logger.LogWarning(
-                "A device code was refused: it names the client '{ClientId}', which is not an enabled client with AllowDeviceFlow (configured: {Configured}).",
-                clientId, string.Join(", ", options.CurrentValue.Auth.OAuth.Clients.Select(c => $"'{c.ClientId}' enable={c.Enable} allowDeviceFlow={c.AllowDeviceFlow}")));
+                "A device code was refused: it names the client '{ClientId}', which is not an enabled client with AllowDeviceFlow (configured: {Configured}; the code holds the claims {ClaimTypes}).",
+                clientId, string.Join(", ", options.CurrentValue.Auth.OAuth.Clients.Select(c => $"'{c.ClientId}' enable={c.Enable} allowDeviceFlow={c.AllowDeviceFlow}")),
+                string.Join(", ", result.Principal.Claims.Select(c => c.Type)));
             return Results.BadRequest("That code does not belong to a client that may use the device flow.");
         }
         var principal = Principal(client.ClientId, "client", null, null);

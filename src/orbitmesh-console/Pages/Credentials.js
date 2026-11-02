@@ -75,7 +75,7 @@ export default {
             newCredential: emptyCredential(), newCredentialPassword: "",
             creating: false, saving: false, savingAuth: false, scopeCatalog, roles: [],
             lockedIps: [], unlocking: {}, lockoutPollHandle: null,
-            deviceCode: "", approvingDevice: false,
+            deviceCode: "", approvingDevice: false, oauthClients: [], endingPairing: {},
             // A credential's real secret is only ever known right after it's created or reset (see
             // upsert()'s callers below) - nothing re-displays it afterwards, matching how GitHub/most
             // platforms handle PATs. revealDialog holds it just long enough for the admin to copy it.
@@ -87,6 +87,7 @@ export default {
         store.onManagementAvailable(() => {
             store.loadCredentials();
             this.loadRoles();
+            this.loadOAuthClients();
             this.loadLockedIps();
             // Lockouts expire/clear on their own too - poll to reflect that without a manual refresh.
             this.lockoutPollHandle = setInterval(() => this.loadLockedIps(), 5000);
@@ -338,6 +339,34 @@ export default {
                 // Next poll tick just tries again.
             }
         },
+        async loadOAuthClients() {
+            try {
+                this.oauthClients = await api.getOAuthClients();
+            } catch {
+                // The list is informative; the rest of the page works without it.
+                this.oauthClients = [];
+            }
+        },
+        timeLabel(iso) {
+            return iso ? new Date(iso).toLocaleString() : "-";
+        },
+        clientScopesLabel(client) {
+            return (client.Scopes || []).length === 0 ? "None" : client.Scopes.join(", ");
+        },
+        async endPairing(client, device) {
+            if (!(await store.confirm(`End the pairing of this screen (${client.ClientId}, paired ${this.timeLabel(device.PairedUtc)})? It stops renewing itself and asks to be paired again within a few minutes.`))) {
+                return;
+            }
+            this.endingPairing[device.Id] = true;
+            try {
+                await api.revokeDevice(device.Id);
+                await this.loadOAuthClients();
+            } catch (error) {
+                store.notify(`Could not end the pairing: ${error.message}`, "error");
+            } finally {
+                this.endingPairing[device.Id] = false;
+            }
+        },
         lockedUntilLabel(lockout) {
             return new Date(lockout.LockedUntilUtc).toLocaleString();
         },
@@ -353,6 +382,8 @@ export default {
                 await api.approveDevice(code);
                 this.deviceCode = "";
                 store.notify("Device approved - it is paired in a few seconds.", "success");
+                // The screen picks the approval up on its next poll (a few seconds): look again then.
+                setTimeout(() => this.loadOAuthClients(), 7000);
             } catch (error) {
                 // The Server says which of its reasons it is (an unknown or expired code, or a client that may not use the device flow).
                 const reason = error.status === 400 ? String(error.message || "").replace(/^"|"$/g, "") : "";
@@ -379,6 +410,37 @@ export default {
                 <p style="margin-top:-4px;color:var(--text-muted,#888)">A screen with no keyboard (a kiosk) shows a code when it asks to be paired. Type it here to approve it: it then acts with the scopes of its OAuth client (Auth:OAuth:Clients in the configuration).</p>
                 <input v-model="deviceCode" placeholder="Code shown on the screen" style="width:260px" @keyup.enter="approveDevice" />
                 <button :disabled="approvingDevice || !deviceCode.trim()" @click="approveDevice">{{ approvingDevice ? 'Approving...' : 'Approve' }}</button>
+            </div>
+            <div v-if="oauthClients.length > 0" class="deploy-form">
+                <h3>OAuth clients and paired screens</h3>
+                <p style="margin-top:-4px;color:var(--text-muted,#888)">The scripts, dashboards and screens allowed to ask the Server for tokens (<code>Auth:OAuth:Clients</code> in the configuration, where they are edited). A screen paired through the device flow is listed under its client until its pairing ends or it can no longer renew itself.</p>
+                <div class="table-scroll">
+                <table class="data-table">
+                    <thead>
+                        <tr><th>Client</th><th style="width:150px">Signs in with</th><th>Scopes</th><th style="width:90px">Status</th></tr>
+                    </thead>
+                    <tbody>
+                        <template v-for="client in oauthClients" :key="client.ClientId">
+                            <tr>
+                                <td><strong>{{ client.ClientId }}</strong><div v-if="client.Description" style="color:var(--text-muted,#888)">{{ client.Description }}</div></td>
+                                <td>{{ [client.HasKey ? 'Key pair' : '', client.AllowDeviceFlow ? 'Device code' : ''].filter(Boolean).join(' + ') || '-' }}</td>
+                                <td :title="clientScopesLabel(client)">{{ clientScopesLabel(client) }}</td>
+                                <td>{{ client.Enable ? 'Enabled' : 'Disabled' }}</td>
+                            </tr>
+                            <tr v-for="device in client.Devices" :key="device.Id">
+                                <td colspan="4" style="padding-left:28px">
+                                    Paired screen - paired {{ timeLabel(device.PairedUtc) }}, last renewed {{ timeLabel(device.LastSeenUtc) }}, renews itself until {{ timeLabel(device.ExpiresUtc) }}
+                                    <button style="margin-left:12px" :disabled="endingPairing[device.Id]" @click="endPairing(client, device)">{{ endingPairing[device.Id] ? 'Ending...' : 'End pairing' }}</button>
+                                </td>
+                            </tr>
+                            <tr v-if="client.AllowDeviceFlow && client.Devices.length === 0">
+                                <td colspan="4" style="padding-left:28px;color:var(--text-muted,#888)">No screen paired.</td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+                </div>
+                <button @click="loadOAuthClients">Refresh</button>
             </div>
             <div class="deploy-form">
                 <h3>Add credential</h3>

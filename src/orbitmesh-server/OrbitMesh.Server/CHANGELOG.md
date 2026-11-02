@@ -4,6 +4,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions match `<Versio
 `OrbitMesh.Server.csproj`, which is what's reported to the update server (see
 `Services/ServerSelfUpdater.cs` and `Services/UpdateCheckService.cs`).
 
+## [1.6.2]
+
+### Added
+
+- **The OAuth clients and the screens paired to them can be listed and ended**: `GET rest/management/oauth/clients` (needs
+  `credentials:read`) lists the clients of `Auth:OAuth:Clients` with, for a client that uses the device flow, each paired screen (when
+  it was paired, last renewed, and until when it can renew itself); `DELETE rest/management/oauth/devices/{id}` (needs
+  `credentials:manage`) ends a pairing: its refresh token stops working, and the screen asks to be paired again once its current access
+  token (a few minutes) runs out. Only the screens of a client that uses the device flow: not people's sessions, not Edges.
+
+### Fixed
+
+- **An unknown, expired or already used device code was reported as "does not belong to a client that may use the device flow"**: the
+  authentication succeeds with a principal that holds nothing for such a code, and that fell into the client check. It is now refused as
+  "not valid, or it has expired", with the reason in the log. The client is also read from the `client_id` claim when the presenter is
+  missing, and a refusal on the client check lists the claims the code holds.
+
+### Notes
+
+- With no `Auth:OAuth:Issuer`, a code or token only holds for the address the Server was called with: a kiosk that asks for its code at
+  `http://localhost:8088` while the Console approves it at `http://192.168.1.57:8088` has its code refused as unknown. Have both reach
+  the Server under the same name (for the kiosk, `serverUrl` and the address it is opened at), until the issuer can be fixed.
+
 ## [1.6.1]
 
 ### Fixed
