@@ -42,7 +42,7 @@ jobs:
     environment: release
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Read the version, and check the tag agrees with it
         id: version
