@@ -4,6 +4,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions match `<Versio
 `OrbitMesh.Server.csproj`, which is what's reported to the update server (see
 `Services/ServerSelfUpdater.cs` and `Services/UpdateCheckService.cs`).
 
+## [1.6.3]
+
+### Added
+
+- **A container image of the Server** (`orbitmesh/server`, `cicd/docker/`): the Dockerfile, a compose file and a guide for moving an
+  installation (configuration, keys, token database) from another machine, a Raspberry Pi for instance, to a container. The image holds
+  the application and the Console, runs as a non-root user with a read-only filesystem, and keeps everything it writes in one folder.
+  The application itself is unchanged.
+
+### Fixed
+
+- **A paired screen (kiosk) had to be paired again regularly**: every renewal replaces the refresh token, and presenting an already
+  redeemed one ended the whole chain at once. A renewal whose answer never arrived (a network hiccup, a page that crashed or reloaded
+  on an unattended screen) left the screen holding the old token, and its next try ended its pairing. For
+  `Auth:OAuth:RefreshTokenReuseLeewaySeconds` (120 by default; `0` restores the old behaviour) an already redeemed refresh token can now
+  be presented again and gets the next one; after that, reuse still ends the chain.
+
+### Changed
+
+- **A screen paired with the device flow stays paired for `Auth:OAuth:DeviceRefreshTokenDays` (30 by default) without being used**,
+  instead of the 24 hours of `RefreshTokenHours`: nobody sits in front of it, and its pairing ends when an administrator ends it in the
+  Console. Screens paired before this version keep their 24 hours until they are paired again.
+
 ## [1.6.2]
 
 ### Added

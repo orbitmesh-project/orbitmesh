@@ -94,6 +94,17 @@ public sealed class OAuthOptions
     /// <summary>A refresh token (a package's, a kiosk's) lives this long without being used.</summary>
     public int RefreshTokenHours { get; set; } = 24;
 
+    /// <summary>A screen paired with the device flow (a kiosk) renews itself for this long without being used: it is unattended,
+    /// and ending its pairing is something an administrator does in the Console, not something that should happen after a long
+    /// weekend. Replaces <see cref="RefreshTokenHours"/> for such a screen.</summary>
+    public int DeviceRefreshTokenDays { get; set; } = 30;
+
+    /// <summary>Every renewal gives a new refresh token and ends the old one; presenting an old one again ends the whole chain
+    /// (it may have been stolen). But a renewal whose answer never arrived (a network hiccup, a page that crashed) leaves the
+    /// client holding the old token: for this many seconds an already redeemed refresh token can still be presented without
+    /// that, so the client simply tries again. 0 turns the tolerance off.</summary>
+    public int RefreshTokenReuseLeewaySeconds { get; set; } = 120;
+
     /// <summary>Scripts, dashboards and kiosks. Edges and packages are not listed here: an Edge authenticates with the
     /// public key of its entry in Edges, and a package with the token its Edge obtains for it.</summary>
     public List<OAuthClientOptions> Clients { get; set; } = new();

@@ -159,6 +159,9 @@ would send a key. The token says who the caller is; what it may do is still the 
 "Auth": {
   "OAuth": {
     "AccessTokenMinutes": 10,
+    "RefreshTokenHours": 24,
+    "DeviceRefreshTokenDays": 30,
+    "RefreshTokenReuseLeewaySeconds": 120,
     "Clients": [
       { "ClientId": "kiosk", "AllowDeviceFlow": true, "Scopes": ["telemetry:read", "messages:execute"] }
     ]
@@ -167,6 +170,12 @@ would send a key. The token says who the caller is; what it may do is still the 
 ```
 
 An Edge with an empty `Edge:OrbitMeshAccessKey` uses a key pair; with a key configured it works as it always did.
+
+**Refresh tokens.** Each renewal gives a new refresh token and ends the old one, and presenting an old one again ends the whole
+chain (it may have been stolen). A refresh token lives `RefreshTokenHours` without being used; a screen paired with the device flow
+lives `DeviceRefreshTokenDays`, since nobody sits in front of it - its pairing ends when an administrator ends it in the Console.
+For `RefreshTokenReuseLeewaySeconds` after a renewal the old token can still be presented without ending the chain, so that a
+renewal whose answer never arrived (a network hiccup, a page that crashed) is simply tried again; `0` turns that off.
 
 **The configuration is the authority.** Remove an Edge's public key, an Edge, a package or a client and its tokens stop working at
 once, its open connections are closed within half a second, and it cannot renew. A connection renews its token on the open

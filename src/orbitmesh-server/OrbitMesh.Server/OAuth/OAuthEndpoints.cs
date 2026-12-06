@@ -172,6 +172,8 @@ public static class OAuthEndpoints
         }
         var principal = Principal(client.ClientId, "client", null, null);
         principal.SetScopes(result.Principal.GetScopes());
+        // A screen nobody sits in front of: its pairing outlasts a long absence (it is ended in the Console, not by idling).
+        principal.SetRefreshTokenLifetime(TimeSpan.FromDays(Math.Max(1, options.CurrentValue.Auth.OAuth.DeviceRefreshTokenDays)));
         return Results.SignIn(principal, authenticationScheme: Scheme);
     }
 

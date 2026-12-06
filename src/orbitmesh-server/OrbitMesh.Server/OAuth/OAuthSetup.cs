@@ -70,8 +70,9 @@ public static class OAuthSetup
                 server.DisableAccessTokenEncryption();
                 server.SetAccessTokenLifetime(TimeSpan.FromMinutes(Math.Max(1, oauth.AccessTokenMinutes)));
                 server.SetRefreshTokenLifetime(TimeSpan.FromHours(Math.Max(1, oauth.RefreshTokenHours)));
-                // Reusing a refresh token that was already redeemed revokes its whole chain, with no grace period.
-                server.SetRefreshTokenReuseLeeway(TimeSpan.Zero);
+                // Reusing a refresh token that was already redeemed revokes its whole chain - once the short leeway that covers a
+                // renewal whose answer got lost (see RefreshTokenReuseLeewaySeconds) has passed.
+                server.SetRefreshTokenReuseLeeway(TimeSpan.FromSeconds(Math.Max(0, oauth.RefreshTokenReuseLeewaySeconds)));
 
                 server.AddEventHandler<OpenIddictServerEvents.ApplyTokenResponseContext>(b => b.UseSingletonHandler<RecordFailedClientAuthentication>());
                 server.AddEventHandler<OpenIddictServerEvents.ApplyDeviceAuthorizationResponseContext>(b => b.UseSingletonHandler<RecordFailedClientAuthentication>());

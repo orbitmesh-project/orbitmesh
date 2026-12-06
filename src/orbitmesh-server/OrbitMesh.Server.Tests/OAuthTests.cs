@@ -36,6 +36,7 @@ public class OAuthServer : ServerFixture
         ((JsonObject)orbitmesh["auth"]!)["oauth"] = new JsonObject
         {
             ["accessTokenMinutes"] = 1,
+            ["refreshTokenReuseLeewaySeconds"] = 3, // short, so that the test that waits for it to pass does not wait long
             ["clients"] = new JsonArray
             {
                 new JsonObject { ["clientId"] = Script, ["publicKey"] = OAuthKit.PublicJwk, ["scopes"] = new JsonArray(OrbitMeshScope.EdgesRead) },
@@ -258,12 +259,29 @@ public sealed class OAuthTests(OAuthServer server) : IClassFixture<OAuthServer>
         var edgeToken = await OAuthKit.TokenAsync(server, http, OAuthServer.Edge);
         var first = await OAuthKit.ExchangeAsync(server, http, OAuthServer.Edge, edgeToken, OAuthServer.Package);
         var second = await OAuthKit.RefreshAsync(http, first.Refresh!);
+        await Task.Delay(TimeSpan.FromSeconds(4)); // past the leeway of this server (3 seconds)
 
         var replay = await OAuthKit.RefreshAsync(http, first.Refresh!);
         var afterReplay = await OAuthKit.RefreshAsync(http, second.Refresh!);
 
         Assert.True(replay.Status >= 400, "a redeemed refresh token must not work again");
         Assert.True(afterReplay.Status >= 400, "the whole chain should have been revoked");
+    }
+
+    [Fact]
+    public async Task A_renewal_whose_answer_was_lost_can_be_tried_again_without_ending_the_chain()
+    {
+        var http = server.CreateApi().Http;
+        var edgeToken = await OAuthKit.TokenAsync(server, http, OAuthServer.Edge);
+        var first = await OAuthKit.ExchangeAsync(server, http, OAuthServer.Edge, edgeToken, OAuthServer.Package);
+        var lost = await OAuthKit.RefreshAsync(http, first.Refresh!); // the Server answered, the client never saw it
+
+        var retry = await OAuthKit.RefreshAsync(http, first.Refresh!);
+        Assert.Equal(200, retry.Status);
+        Assert.False(string.IsNullOrEmpty(retry.Refresh), "the retry must come back with a refresh token to carry on with");
+        var onward = await OAuthKit.RefreshAsync(http, retry.Refresh!);
+
+        Assert.Equal(200, onward.Status);
     }
 
     // --- Tokens that are not what they look like
@@ -438,13 +456,25 @@ public sealed class OAuthTests(OAuthServer server) : IClassFixture<OAuthServer>
         Assert.NotNull(device["PairedUtc"]);
         Assert.NotNull(device["ExpiresUtc"]);
 
+        // A screen nobody sits in front of renews itself for the device lifetime (30 days), not the 24 hours of the others - and
+        // keeps doing so each time it renews.
+        DateTimeOffset Expires(JsonNode? d) => DateTimeOffset.Parse((string)d!["ExpiresUtc"]!);
+        Assert.True(Expires(device) > DateTimeOffset.UtcNow.AddDays(29), "a paired screen should hold its pairing for the device lifetime");
+        var renewedOnce = await OAuthKit.PostAsync(http, "/connect/token", new()
+        {
+            ["grant_type"] = "refresh_token", ["refresh_token"] = tokens.Refresh!, ["client_id"] = OAuthServer.Kiosk
+        });
+        Assert.Equal(200, renewedOnce.Status);
+        var afterRenewal = (await Kiosk())!["Devices"]!.AsArray().Single(d => (string)d!["Id"]! == (string)device["Id"]!);
+        Assert.True(Expires(afterRenewal) > DateTimeOffset.UtcNow.AddDays(29), "renewing must not shorten the pairing");
+
         using var ended = await api.SendAsync(HttpMethod.Delete, $"rest/management/oauth/devices/{device["Id"]}", Caller.Session(admin));
         Assert.Equal(HttpStatusCode.OK, ended.StatusCode);
         Assert.Equal(before, await Paired());
 
         var renewed = await OAuthKit.PostAsync(http, "/connect/token", new()
         {
-            ["grant_type"] = "refresh_token", ["refresh_token"] = tokens.Refresh!, ["client_id"] = OAuthServer.Kiosk
+            ["grant_type"] = "refresh_token", ["refresh_token"] = renewedOnce.Body!["refresh_token"]!.GetValue<string>(), ["client_id"] = OAuthServer.Kiosk
         });
         Assert.Equal(400, renewed.Status);
     }

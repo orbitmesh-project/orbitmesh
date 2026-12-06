@@ -1,0 +1,34 @@
+# OrbitMesh Server in a container.
+#   cp .env.example .env     (then edit it)
+#   docker compose up -d --build
+# See README.md in this folder for what to put in ./state and how to move an installation here.
+name: orbitmesh
+
+services:
+  orbitmesh-server:
+    image: orbitmesh/server:1.6.3
+    build:
+      context: ../..
+      dockerfile: cicd/docker/Dockerfile.server
+    container_name: orbitmesh-server
+    restart: unless-stopped
+    ports:
+      - "${ORBITMESH_PORT:-8088}:8088"
+    environment:
+      TZ: ${TZ:-Europe/Paris}
+      # The address the screens, the Console and the Edges reach this Server at, with a trailing slash
+      # (http://192.168.1.60:8088/). Tokens and pairing codes are tied to it: leave it empty only if everything
+      # always uses one and the same address.
+      OrbitMesh__Auth__OAuth__Issuer: ${ORBITMESH_PUBLIC_URL:-}
+    volumes:
+      # Configuration (appsettings.json), keys, token database, packages, logs. Must be writable by uid 1654.
+      - ./state:/srv/orbitmesh
+      # The kiosk page (it is not part of this repository). Read-only: the Server never changes it.
+      - ${ORBITMESH_KIOSK_DIR:-./kiosk}:/app/sites/kiosk:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

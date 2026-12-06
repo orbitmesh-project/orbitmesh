@@ -1,0 +1,50 @@
+# OrbitMesh Server image: orbitmesh/server
+#
+# Build (context = the repository root, the folder that holds src/ and cicd/):
+#   docker build -f cicd/docker/Dockerfile.server -t orbitmesh/server:1.6.3 .
+# Several architectures at once (a Raspberry Pi, a NAS, a PC):
+#   docker buildx build --platform linux/amd64,linux/arm64 -f cicd/docker/Dockerfile.server -t orbitmesh/server:1.6.3 .
+#
+# What the image holds is the application only. Everything the Server writes - its configuration (appsettings.json),
+# the keys and the token database (data/, keys/), the packages the Edges download, the logs - lives in /srv/orbitmesh,
+# a volume, so that replacing the image changes nothing about the installation. See cicd/docker/README.md.
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+# The projects first, so that the restore is cached until a package changes.
+COPY src/orbitmesh-server/nuget.config src/orbitmesh-server/
+COPY src/orbitmesh-server/OrbitMesh.Common/OrbitMesh.Common.csproj src/orbitmesh-server/OrbitMesh.Common/
+COPY src/orbitmesh-server/OrbitMesh.Server/OrbitMesh.Server.csproj src/orbitmesh-server/OrbitMesh.Server/
+RUN dotnet restore src/orbitmesh-server/OrbitMesh.Server/OrbitMesh.Server.csproj
+COPY src/orbitmesh-server/ src/orbitmesh-server/
+RUN dotnet publish src/orbitmesh-server/OrbitMesh.Server/OrbitMesh.Server.csproj \
+        -c Release --no-restore -o /out /p:UseAppHost=false
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+WORKDIR /app
+COPY --from=build /out/ ./
+# The Console is plain static files, shipped with the image (the kiosk, which is not in this repository, is mounted).
+COPY src/orbitmesh-console/ /app/sites/console/
+COPY cicd/docker/appsettings.container.json /app/appsettings.container.json
+COPY cicd/docker/docker-entrypoint.sh cicd/docker/healthcheck.sh /usr/local/bin/
+
+# The Server resolves 'packages', 'Logs' and the telemetry snapshot against its own folder: point them into the volume, so that the relative
+# paths of a configuration brought from another machine keep working.
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh /usr/local/bin/healthcheck.sh \
+ && mkdir -p /srv/orbitmesh \
+ && ln -s /srv/orbitmesh/packages /app/packages \
+ && ln -s /srv/orbitmesh/Logs /app/Logs \
+ && ln -s /srv/orbitmesh/TelemetryItemsSnapshot.json /app/TelemetryItemsSnapshot.json \
+ && chown -R app:app /srv/orbitmesh
+
+# The configuration, keys and data are read from the volume instead of the application folder.
+# (The port comes from listenUrls in appsettings.json, not from the base image's default of 8080.)
+ENV ASPNETCORE_CONTENTROOT=/srv/orbitmesh \
+    ASPNETCORE_HTTP_PORTS= \
+    DOTNET_EnableDiagnostics=0
+VOLUME /srv/orbitmesh
+EXPOSE 8088
+USER app
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 CMD ["/usr/local/bin/healthcheck.sh"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD ["dotnet", "/app/OrbitMesh.Server.dll"]

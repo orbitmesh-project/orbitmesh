@@ -47,6 +47,7 @@ Outputs: `cicd/build/<slug>-<version>.zip`, `cicd/build/manifest.json`, and `man
 | `release-updater.ps1` | Build, publish, sign, zip `OrbitMesh.Updater` (never self-updates itself, but still ships a manifest - most update services require one) | Same as `release-server.ps1` |
 | `install-windows-service.ps1` | Register Server/Edge as a Windows Service, update-safe restart settings | `-ServiceName`, `-BinaryPath` |
 | `install.sh` / `install.ps1` | Fresh install end to end | see `-?`/comments |
+| `docker/` | Container image of the Server (`orbitmesh/server`) and the compose file that runs it - see [docker/README.md](docker/README.md) | |
 
 Notes:
 - No `-PrivateKeyPath` → unsigned release.

@@ -1,0 +1,23 @@
+# Build context of Dockerfile.server (the repository root): only what the image needs, and above all none of what a
+# developer's working copy holds that must never be baked into an image - appsettings.json (credentials), keys, data.
+*
+!src/orbitmesh-server
+!src/orbitmesh-console
+!cicd/docker
+src/orbitmesh-server/OrbitMesh.Edge
+src/orbitmesh-server/OrbitMesh.Server.Tests
+src/orbitmesh-server/OrbitMesh.TestPackage
+src/orbitmesh-server/OrbitMesh.Updater
+**/bin
+**/obj
+**/.vs
+**/*.user
+**/appsettings.json
+**/appsettings.json.bak
+**/appsettings.Development.json
+**/keys
+**/data
+**/packages
+**/Logs
+**/TelemetryItemsSnapshot.json
+**/node_modules
