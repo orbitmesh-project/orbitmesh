@@ -1,0 +1,34 @@
+# OrbitMesh Edge in a container: it runs the packages next to the devices (or the services) they talk to, and reports
+# to a Server (compose.yml, or any other).
+#   docker compose -f compose.edge.yml up -d --build
+# On first start it asks the Server to be approved: approve it in the Console (Edges). See README.md in this folder.
+name: orbitmesh-edge
+
+services:
+  orbitmesh-edge:
+    image: ${ORBITMESH_EDGE_IMAGE:-orbitmesh/edge:1.2.1}
+    build:
+      context: ../..
+      dockerfile: cicd/docker/Dockerfile.edge
+    container_name: orbitmesh-edge
+    # The name the Edge asks to be approved under (a container's own name would be a random one).
+    hostname: ${ORBITMESH_EDGE_NAME:-orbitmesh-edge}
+    # Restarted by the runtime after it is approved (it exits to reconnect under its new name), and after a crash.
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Europe/Paris}
+      # The address the Server is reached at, exactly as the Server's ORBITMESH_PUBLIC_URL (without the trailing slash).
+      Edge__OrbitMeshServerUri: ${ORBITMESH_SERVER_URL:?set ORBITMESH_SERVER_URL in .env (http://192.168.1.60:8088)}
+    volumes:
+      # appsettings.json, edge-key.pem (this Edge's identity), the packages. Must be writable by uid 1654.
+      - ./state-edge:/srv/orbitmesh-edge
+    # A package that finds devices by broadcast on the local network (a smart plug, a TV) cannot see it from a container's
+    # own network: uncomment this line, and the container shares the host's network.
+    # network_mode: host
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

@@ -4,6 +4,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions match `<Versio
 `OrbitMesh.Edge.csproj`, which is what's reported to the update server (see
 `Services/EdgeSelfUpdater.cs` and `Services/EdgeUpdateCheckService.cs`).
 
+## [1.2.1]
+
+### Added
+
+- **A container image of the Edge** (`orbitmesh/edge`, `cicd/docker/`). For that: `ORBITMESH_EDGE_HOME` moves everything the Edge
+  keeps (configuration, key pair, instance id, packages) to a folder of its own, and an Edge that runs in a container exits to be
+  restarted by the container runtime after being approved, instead of starting a replacement process that would not outlive it.
+  Nothing changes for an Edge that runs as a service.
+
 ## [1.2.0]
 
 Needs Server 1.6.0 or later for the key-pair mode; the AccessKey mode is unchanged.

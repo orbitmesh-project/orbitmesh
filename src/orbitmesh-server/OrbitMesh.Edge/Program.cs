@@ -7,7 +7,11 @@ using NLog.Extensions.Logging;
 // Relative paths in appsettings.json resolve against this - pin it to the app's own directory so it
 // doesn't depend on how the process was launched (a Windows Service has no working directory of its
 // own; the SCM defaults it to System32).
-Environment.CurrentDirectory = AppContext.BaseDirectory;
+// ORBITMESH_EDGE_HOME moves everything the Edge keeps (appsettings.json, its key pair, its instance id, the packages) out of the
+// folder of the application - what a container needs, so that the image can be replaced and the folder (a volume) stays.
+Environment.CurrentDirectory = Environment.GetEnvironmentVariable("ORBITMESH_EDGE_HOME") is { Length: > 0 } home
+    ? Path.GetFullPath(home)
+    : AppContext.BaseDirectory;
 
 // CLI control mode: `OrbitMesh.Edge <Start|Stop|Restart|Reload> <PackageName>` talks to an
 // already-running Edge instance over the named pipe instead of starting a new one.

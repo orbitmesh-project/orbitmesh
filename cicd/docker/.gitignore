@@ -1,3 +1,4 @@
 .env
 state/
+state-edge/
 kiosk/

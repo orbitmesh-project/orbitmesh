@@ -1,19 +1,32 @@
-# OrbitMesh Server in a container
+# OrbitMesh in containers
 
-The image `orbitmesh/server` runs the OrbitMesh Server on any machine that has Docker: a PC, a NAS, a small server. It holds
-the application and the Console; everything the Server writes lives in one folder you keep (`./state`), so replacing the image
-never changes the installation.
+Two images, each with its own compose file:
 
-An **Edge** is not in a container here: it stays where the devices are (a Raspberry Pi, for instance) and only needs the new
-address of the Server.
+- `orbitmesh/server` runs the **Server** on any machine that has Docker: a PC, a NAS, a small server. It holds the application and
+  the Console; everything the Server writes lives in one folder you keep (`./state`), so replacing the image never changes the
+  installation. (`compose.yml`)
+- `orbitmesh/edge` runs an **Edge**, and with it the packages it is given, next to the devices or services they talk to. Its state
+  (configuration, identity key, packages) lives in `./state-edge`. (`compose.edge.yml`) An Edge does not have to be in a container:
+  one that runs as a service (a Raspberry Pi installed with `install.sh`) only needs the new address of the Server.
+
+Both are published to the GitHub Container Registry for `linux/amd64`, `linux/arm64` and `linux/arm/v7`, by
+`.github/workflows/publish-orbitmesh-docker.yml`, on the `server-v*` and `edge-v*` tags:
+
+```bash
+docker pull ghcr.io/orbitmesh-project/orbitmesh/server:1.6.3
+docker pull ghcr.io/orbitmesh-project/orbitmesh/edge:1.2.1
+```
+
+There is no `latest` tag: a deployment names the version it runs. To run a published image instead of building it, set
+`ORBITMESH_SERVER_IMAGE` / `ORBITMESH_EDGE_IMAGE` in `.env` to that name and use `docker compose pull && docker compose up -d`.
 
 | File | What |
 | --- | --- |
-| `Dockerfile.server` | Builds the image (the Server and the Console, on `aspnet:10.0`, as a non-root user) |
-| `Dockerfile.server.dockerignore` | Keeps the credentials, keys and data of a working copy out of the image |
-| `appsettings.container.json` | The starter configuration a fresh `./state` gets |
-| `docker-entrypoint.sh`, `healthcheck.sh` | Prepares the folder on first start; the container health check |
-| `compose.yml`, `.env.example` | Runs it |
+| `Dockerfile.server`, `Dockerfile.edge` | Build the images (on `aspnet:10.0`, as a non-root user; the Server image also holds the Console) |
+| `Dockerfile.*.dockerignore` | Keep the credentials, keys and data of a working copy out of the images |
+| `appsettings.container.json`, `appsettings.edge.container.json` | The starter configuration a fresh `./state` / `./state-edge` gets |
+| `docker-entrypoint.sh`, `docker-entrypoint-edge.sh`, `healthcheck.sh` | Prepare the folder on first start; the Server's health check |
+| `compose.yml`, `compose.edge.yml`, `.env.example` | Run them |
 
 ## Run it
 
@@ -91,3 +104,23 @@ To go back, re-enable the old Server and set the addresses back; `./state` is a 
 - "Unable to restore the TelemetryItems snapshot" on the very first start is expected: there is no snapshot yet.
 - Update: `git pull`, then `docker compose up -d --build`. Your `./state` is not touched. Update the Server before the Console, as ever.
 - The health check only asks whether the Server answers HTTP; it does not need credentials.
+
+## An Edge in a container
+
+```bash
+# in .env: ORBITMESH_SERVER_URL=http://192.168.1.60:8088   ORBITMESH_EDGE_NAME=edge-nas
+mkdir state-edge && sudo chown 1654:1654 state-edge
+docker compose -f compose.edge.yml up -d --build
+docker compose -f compose.edge.yml logs -f
+```
+
+On first start the Edge creates its key pair in `./state-edge` (`edge-key.pem`: that is its identity, back it up) and asks the Server
+to approve it. Approve it in the Console (Edges); the Edge then exits and the container runtime restarts it, which is why the compose
+file says `restart: unless-stopped` - keep a restart policy on it. It reconnects under the approved name, which it keeps in
+`./state-edge/appsettings.json`, and downloads and runs its packages from there.
+
+- The packages run as processes inside the Edge's container. One that finds devices by broadcast on the local network (a smart
+  plug, a TV) cannot do it from a container's own network: uncomment `network_mode: host` in `compose.edge.yml`.
+- A package that needs raw network access (a ping, for example) needs capabilities the compose file drops: add them back
+  (`cap_add: [NET_RAW]`) for that Edge only.
+- Like the Server, the Edge is updated by replacing its image: the starter configuration turns its self-update off.

@@ -1,0 +1,43 @@
+# OrbitMesh Edge image: orbitmesh/edge
+#
+# Build (context = the repository root, the folder that holds src/ and cicd/):
+#   docker build -f cicd/docker/Dockerfile.edge -t orbitmesh/edge:1.2.1 .
+# Several architectures at once:
+#   docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 -f cicd/docker/Dockerfile.edge -t orbitmesh/edge:1.2.1 .
+#
+# The image holds the Edge only. What the Edge keeps - its configuration, its key pair, the packages it downloads and
+# runs - lives in /srv/orbitmesh-edge, a volume. The packages run as processes of the Edge, inside this container, on
+# the same .NET runtime. See cicd/docker/README.md.
+
+# The build always runs natively (the published output does not depend on the processor), whatever platform the image is for.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY src/orbitmesh-server/nuget.config src/orbitmesh-server/
+COPY src/orbitmesh-server/OrbitMesh.Common/OrbitMesh.Common.csproj src/orbitmesh-server/OrbitMesh.Common/
+COPY src/orbitmesh-server/OrbitMesh.Edge/OrbitMesh.Edge.csproj src/orbitmesh-server/OrbitMesh.Edge/
+RUN dotnet restore src/orbitmesh-server/OrbitMesh.Edge/OrbitMesh.Edge.csproj
+COPY src/orbitmesh-server/ src/orbitmesh-server/
+RUN dotnet publish src/orbitmesh-server/OrbitMesh.Edge/OrbitMesh.Edge.csproj \
+        -c Release --no-restore -o /out /p:UseAppHost=false
+
+# aspnet rather than the plain runtime: a package may use the ASP.NET shared framework.
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+WORKDIR /app
+COPY --from=build /out/ ./
+COPY cicd/docker/appsettings.edge.container.json /app/appsettings.container.json
+COPY cicd/docker/docker-entrypoint-edge.sh /usr/local/bin/docker-entrypoint.sh
+
+# Logs are written next to the application: point them into the volume.
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
+ && mkdir -p /srv/orbitmesh-edge \
+ && ln -s /srv/orbitmesh-edge/Logs /app/Logs \
+ && chown -R app:app /srv/orbitmesh-edge
+
+ENV ORBITMESH_EDGE_HOME=/srv/orbitmesh-edge \
+    ASPNETCORE_HTTP_PORTS= \
+    DOTNET_EnableDiagnostics=0 \
+    HOME=/tmp
+VOLUME /srv/orbitmesh-edge
+USER app
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD ["dotnet", "/app/OrbitMesh.Edge.dll"]

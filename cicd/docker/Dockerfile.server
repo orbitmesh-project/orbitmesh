@@ -9,7 +9,8 @@
 # the keys and the token database (data/, keys/), the packages the Edges download, the logs - lives in /srv/orbitmesh,
 # a volume, so that replacing the image changes nothing about the installation. See cicd/docker/README.md.
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# The build always runs natively (the published output does not depend on the processor), whatever platform the image is for.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 # The projects first, so that the restore is cached until a package changes.
 COPY src/orbitmesh-server/nuget.config src/orbitmesh-server/

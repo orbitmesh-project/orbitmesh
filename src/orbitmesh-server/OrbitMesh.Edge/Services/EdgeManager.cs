@@ -505,6 +505,13 @@ public sealed class EdgeManager(IOptions<EdgeOptions> optionsAccessor, ILogger<E
                     "-NoProfile", "-NonInteractive", "-Command",
                     "$p = [int]$env:ORBITMESH_WATCH_PID; while (Get-Process -Id $p -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 500 }; sc.exe start $env:ORBITMESH_WATCH_NAME");
             }
+            if (Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true")
+            {
+                // The Edge is the container's main process: leaving is the restart (the runtime brings it back when its restart
+                // policy says so), and a replacement started here would die with the container anyway.
+                logger.LogInformation("Running in a container: exiting, the container is restarted by its runtime.");
+                return true;
+            }
             if (SystemdHelpers.IsSystemdService())
             {
                 return TryStartServiceManagerWatcher("bash", null, "-c",

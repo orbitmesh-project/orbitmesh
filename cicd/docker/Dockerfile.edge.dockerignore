@@ -1,0 +1,21 @@
+# Build context of Dockerfile.edge (the repository root): only what the image needs, and none of what a working copy
+# holds that must never be baked into an image - appsettings.json, the Edge's key pair, its packages.
+*
+!src/orbitmesh-server
+!cicd/docker
+src/orbitmesh-server/OrbitMesh.Server
+src/orbitmesh-server/OrbitMesh.Server.Tests
+src/orbitmesh-server/OrbitMesh.TestPackage
+src/orbitmesh-server/OrbitMesh.Updater
+**/bin
+**/obj
+**/.vs
+**/*.user
+**/appsettings.json
+**/appsettings.json.bak
+**/appsettings.Development.json
+**/Packages
+**/Logs
+**/edge-key.pem
+**/instance-id.txt
+**/enroll-secret.txt

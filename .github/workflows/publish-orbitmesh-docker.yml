@@ -1,0 +1,227 @@
+name: Container images
+
+# Builds the container images of the Server (orbitmesh/server) and of the Edge (orbitmesh/edge) from cicd/docker, and
+# publishes them to the GitHub Container Registry on a server-v* or edge-v* tag:
+#
+#   ghcr.io/<owner>/orbitmesh/server:<version>      from tag server-v<version>
+#   ghcr.io/<owner>/orbitmesh/edge:<version>        from tag edge-v<version>
+#
+# for linux/amd64, linux/arm64 and linux/arm/v7 (a PC or NAS, a Raspberry Pi 4/5, a Raspberry Pi 3 on a 32-bit system).
+# Like the update-server releases it never promotes anything: there is no `latest` tag, a deployment names the version it runs.
+# The same tag also starts publish-orbitmesh-server.yml / publish-orbitmesh-edge.yml (the self-update releases); the two are
+# independent.
+#
+# On a push to main, and on a pull request that touches the image sources, it only checks that the images build and start -
+# nothing is published, nothing needs a secret.
+#
+# After the very first publish of an image, set the package's visibility to public in GitHub (Packages > the package >
+# Package settings), if it should be pullable without signing in: a workflow cannot do that.
+#
+# A run started by hand (Run workflow) builds the image `kind` from the branch or tag it is started on; it publishes only when
+# `publish` is ticked. That is also how to publish the image of a version that was tagged before this workflow existed.
+
+on:
+  push:
+    tags: ['server-v*', 'edge-v*']
+    # (No `paths` filter here: it does not combine reliably with a `tags` filter, and a build that is cached costs little.)
+    branches: [main]
+  pull_request:
+    paths:
+      - "cicd/docker/**"
+      - "src/orbitmesh-server/**"
+      - "src/orbitmesh-console/**"
+      - ".github/workflows/publish-orbitmesh-docker.yml"
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: "Which image (when not started on a server-v*/edge-v* tag)"
+        type: choice
+        options: [server, edge]
+        default: server
+      publish:
+        description: "Push it to the registry (otherwise only build it)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-images-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  plan:
+    name: Which images
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          KIND: ${{ inputs.kind }}
+          PUBLISH_INPUT: ${{ inputs.publish }}
+        run: |
+          set -eu
+          publish=false
+          if [ "$REF_TYPE" = tag ]; then
+            case "$REF_NAME" in
+              server-v*) images='["server"]' ;;
+              edge-v*)   images='["edge"]' ;;
+              *) echo "::error::this workflow publishes from server-v* and edge-v* tags only (got $REF_NAME)"; exit 1 ;;
+            esac
+            publish=true
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            images="[\"$KIND\"]"
+            publish="$PUBLISH_INPUT"
+          else
+            # A pull request or a push to main: check that both build.
+            images='["server","edge"]'
+          fi
+          echo "matrix={\"image\":$images}" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  image:
+    name: ${{ matrix.image }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    permissions:
+      contents: read
+      packages: write # to push the image to ghcr.io, and nothing else
+    env:
+      PUBLISH: ${{ needs.plan.outputs.publish }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the version, and check the tag agrees with it
+        id: version
+        env:
+          IMAGE: ${{ matrix.image }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -eu
+          case "$IMAGE" in
+            server) PROJECT=src/orbitmesh-server/OrbitMesh.Server/OrbitMesh.Server.csproj; PREFIX=server-v ;;
+            edge)   PROJECT=src/orbitmesh-server/OrbitMesh.Edge/OrbitMesh.Edge.csproj;     PREFIX=edge-v ;;
+          esac
+          VERSION=$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' "$PROJECT" | head -1)
+          echo "$PROJECT <Version> = $VERSION"
+
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "${GITHUB_REF_NAME#"$PREFIX"}" != "$VERSION" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match <Version> ($VERSION). Bump one of them."
+            exit 1
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # A registry path is lower case, an organization's name may not be.
+          echo "name=ghcr.io/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')/orbitmesh/$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v4
+        if: env.PUBLISH == 'true'
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Sign in to ghcr.io
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.version.outputs.name }}
+          # Exactly the version, nothing floating: see the note at the top.
+          tags: type=raw,value=${{ steps.version.outputs.version }}
+          labels: |
+            org.opencontainers.image.title=OrbitMesh ${{ matrix.image }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+
+      # Checking the build: one platform, loaded into the runner so that it can be run.
+      - name: Build (amd64, to check)
+        if: env.PUBLISH != 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: cicd/docker/Dockerfile.${{ matrix.image }}
+          platforms: linux/amd64
+          load: true
+          tags: orbitmesh-check/${{ matrix.image }}:ci
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+      - name: The Server's image starts and answers
+        if: env.PUBLISH != 'true' && matrix.image == 'server'
+        run: |
+          set -eu
+          docker volume create om-state > /dev/null
+          docker run -d --name om-server -p 8088:8088 --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges:true -v om-state:/srv/orbitmesh orbitmesh-check/server:ci > /dev/null
+          for i in $(seq 1 40); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' om-server)
+            [ "$status" = healthy ] && break
+            sleep 2
+          done
+          docker logs om-server 2>&1 | tail -15
+          [ "$status" = healthy ] || { echo "::error::the Server's container never became healthy (it is $status)"; exit 1; }
+          curl -fsS http://localhost:8088/.well-known/openid-configuration > /dev/null
+          curl -fsS -o /dev/null http://localhost:8088/console-next/
+          echo "Healthy, answers, and serves the Console."
+
+      - name: The Edge's image starts and creates its identity
+        if: env.PUBLISH != 'true' && matrix.image == 'edge'
+        run: |
+          set -eu
+          docker volume create om-edge > /dev/null
+          docker run -d --name om-edge --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            -e Edge__OrbitMeshServerUri=http://127.0.0.1:1 -v om-edge:/srv/orbitmesh-edge orbitmesh-check/edge:ci > /dev/null
+          for i in $(seq 1 30); do
+            docker exec om-edge test -f /srv/orbitmesh-edge/edge-key.pem 2>/dev/null && break
+            sleep 2
+          done
+          docker logs om-edge 2>&1 | tail -10
+          [ "$(docker inspect -f '{{.State.Running}}' om-edge)" = true ] || { echo "::error::the Edge's container stopped"; exit 1; }
+          docker exec om-edge test -f /srv/orbitmesh-edge/edge-key.pem
+          echo "Running, and its key pair is in the volume."
+
+      - name: Build and push
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: cicd/docker/Dockerfile.${{ matrix.image }}
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+      - name: Summary
+        if: success() && env.PUBLISH == 'true'
+        env:
+          NAME: ${{ steps.version.outputs.name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          {
+            echo "### Published $NAME:$VERSION"
+            echo
+            echo "linux/amd64, linux/arm64, linux/arm/v7. No \`latest\` tag: name the version."
+            echo
+            echo '```'
+            echo "docker pull $NAME:$VERSION"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
