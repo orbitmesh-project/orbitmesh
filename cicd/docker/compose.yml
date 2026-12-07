@@ -6,7 +6,7 @@ name: orbitmesh
 
 services:
   orbitmesh-server:
-    image: ${ORBITMESH_SERVER_IMAGE:-orbitmesh/server:1.6.3}
+    image: ${ORBITMESH_SERVER_IMAGE:-orbitmesh/server:1.6.4}
     build:
       context: ../..
       dockerfile: cicd/docker/Dockerfile.server

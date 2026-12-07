@@ -1,9 +1,9 @@
 # OrbitMesh Server image: orbitmesh/server
 #
 # Build (context = the repository root, the folder that holds src/ and cicd/):
-#   docker build -f cicd/docker/Dockerfile.server -t orbitmesh/server:1.6.3 .
+#   docker build -f cicd/docker/Dockerfile.server -t orbitmesh/server:1.6.4 .
 # Several architectures at once (a Raspberry Pi, a NAS, a PC):
-#   docker buildx build --platform linux/amd64,linux/arm64 -f cicd/docker/Dockerfile.server -t orbitmesh/server:1.6.3 .
+#   docker buildx build --platform linux/amd64,linux/arm64 -f cicd/docker/Dockerfile.server -t orbitmesh/server:1.6.4 .
 #
 # What the image holds is the application only. Everything the Server writes - its configuration (appsettings.json),
 # the keys and the token database (data/, keys/), the packages the Edges download, the logs - lives in /srv/orbitmesh,

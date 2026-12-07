@@ -13,7 +13,7 @@ Both are published to the GitHub Container Registry for `linux/amd64`, `linux/ar
 `.github/workflows/publish-orbitmesh-docker.yml`, on the `server-v*` and `edge-v*` tags:
 
 ```bash
-docker pull ghcr.io/orbitmesh-project/orbitmesh/server:1.6.3
+docker pull ghcr.io/orbitmesh-project/orbitmesh/server:1.6.4
 docker pull ghcr.io/orbitmesh-project/orbitmesh/edge:1.2.1
 ```
 
@@ -42,8 +42,8 @@ docker compose logs -f orbitmesh-server
 `--build` builds from this repository (so the machine needs a clone of it). To build once and run elsewhere:
 
 ```bash
-docker build -f cicd/docker/Dockerfile.server -t orbitmesh/server:1.6.3 .                  # from the repository root
-docker buildx build --platform linux/amd64,linux/arm64 -f cicd/docker/Dockerfile.server -t orbitmesh/server:1.6.3 .
+docker build -f cicd/docker/Dockerfile.server -t orbitmesh/server:1.6.4 .                  # from the repository root
+docker buildx build --platform linux/amd64,linux/arm64 -f cicd/docker/Dockerfile.server -t orbitmesh/server:1.6.4 .
 ```
 
 A fresh `./state` gets a starter configuration with no account: open `http://<host>:8088/console-next/` and the Console offers to
@@ -123,4 +123,7 @@ file says `restart: unless-stopped` - keep a restart policy on it. It reconnects
   plug, a TV) cannot do it from a container's own network: uncomment `network_mode: host` in `compose.edge.yml`.
 - A package that needs raw network access (a ping, for example) needs capabilities the compose file drops: add them back
   (`cap_add: [NET_RAW]`) for that Edge only.
+- An Edge in a container proves itself with a key pair, so its packages must be built against `OrbitMesh.Common` **1.3.0 or later**
+  (older ones do not read the access token the Edge gives them: they connect with no credential and the Server answers 403, in a
+  loop). Packages from `orbitmesh-packages` are, from the versions that follow 1.1.x.
 - Like the Server, the Edge is updated by replacing its image: the starter configuration turns its self-update off.

@@ -4,6 +4,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions match `<Versio
 `OrbitMesh.Server.csproj`, which is what's reported to the update server (see
 `Services/ServerSelfUpdater.cs` and `Services/UpdateCheckService.cs`).
 
+## [1.6.4]
+
+### Fixed
+
+- **Deploying a package from the Console sometimes failed with a 404 on the first click** (and worked on the second). The Console
+  adds the package, then sets its settings right away; the settings call looked the package up in the options, which only catch
+  up with the write a moment later (longer on a container's volume), so it did not find it yet. It now reads the configuration
+  file itself.
+
 ## [1.6.3]
 
 ### Added

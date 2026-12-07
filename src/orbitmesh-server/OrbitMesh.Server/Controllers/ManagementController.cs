@@ -810,7 +810,9 @@ public sealed class ManagementController(
     [RequiresScope(OrbitMeshScope.PackagesManage)]
     public IActionResult SetPackageSettings(string edge, string package, [FromBody] SetPackageSettingsRequest request)
     {
-        var p = FindPackage(FindEdge(options.CurrentValue, edge), package);
+        // Read from the file, not from the monitored options: the Console deploys a package and sets its settings right away,
+        // before the options have caught up with the write that created it (that was a 404 on the first click).
+        var p = FindPackage(FindEdge(configWriter.Read(), edge), package);
         if (p == null)
         {
             return NotFound();
