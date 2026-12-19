@@ -86,7 +86,7 @@ jobs:
             echo "dispatch=$dispatch"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: forgelab-me/.github/actions/release@v1
+      - uses: orbitmesh-project/.github/actions/release@v1
         with:
           bump: ${{ inputs.bump }}
           version: ${{ inputs.version }}
