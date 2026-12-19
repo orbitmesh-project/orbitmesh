@@ -1,0 +1,112 @@
+# Actions > Release > Run workflow.
+# By default this is a DRY RUN: it prints the version, the commits and the release text
+# without changing anything. Untick "Dry run" to publish.
+#
+# Each component has its own tag, changelog and version. Publishing turns "## [Unreleased]" in
+# the component's CHANGELOG.md into "## [X.Y.Z] - date", writes X.Y.Z in the component's version
+# file, commits, tags <component>-vX.Y.Z, creates the GitHub release, then starts the workflows
+# that build and publish that component (a tag pushed by a workflow with GITHUB_TOKEN does not
+# start other workflows by itself). Only the commits that touch the component count for the bump.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      component:
+        description: Component to release
+        type: choice
+        options: [server, edge, console, updater]
+        required: true
+      bump:
+        description: Version bump (auto = from the feat/fix/security commits of the component)
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+      version:
+        description: "Explicit version (optional, e.g. 1.7.0). Replaces the bump above."
+        type: string
+        required: false
+      dry-run:
+        description: Dry run (publishes nothing)
+        type: boolean
+        default: true
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # changelog and version commit, tag, release
+  actions: write    # start the publish workflows on the tag
+  checks: read      # make sure CI is green
+  statuses: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Plan the component
+        id: plan
+        env:
+          COMPONENT: ${{ inputs.component }}
+        run: |
+          set -eu
+          server=src/orbitmesh-server
+          case "$COMPONENT" in
+            server)
+              prefix=server-v
+              changelog=$server/OrbitMesh.Server/CHANGELOG.md
+              paths=$server/OrbitMesh.Server,$server/OrbitMesh.Common
+              dispatch=publish-orbitmesh-server.yml,publish-orbitmesh-docker.yml ;;
+            edge)
+              prefix=edge-v
+              changelog=$server/OrbitMesh.Edge/CHANGELOG.md
+              paths=$server/OrbitMesh.Edge,$server/OrbitMesh.Common
+              dispatch=publish-orbitmesh-edge.yml,publish-orbitmesh-docker.yml ;;
+            console)
+              prefix=console-v
+              changelog=src/orbitmesh-console/CHANGELOG.md
+              paths=src/orbitmesh-console
+              dispatch=publish-orbitmesh-console.yml ;;
+            updater)
+              prefix=updater-v
+              changelog=$server/OrbitMesh.Updater/CHANGELOG.md
+              paths=$server/OrbitMesh.Updater
+              dispatch=publish-orbitmesh-updater.yml ;;
+            *) echo "::error::unknown component $COMPONENT"; exit 1 ;;
+          esac
+          {
+            echo "prefix=$prefix"
+            echo "changelog=$changelog"
+            echo "paths=$paths"
+            echo "dispatch=$dispatch"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: forgelab-me/.github/actions/release@v1
+        with:
+          bump: ${{ inputs.bump }}
+          version: ${{ inputs.version }}
+          dry-run: ${{ inputs.dry-run }}
+          tag-prefix: ${{ steps.plan.outputs.prefix }}
+          changelog: ${{ steps.plan.outputs.changelog }}
+          paths: ${{ steps.plan.outputs.paths }}
+          dispatch: ${{ steps.plan.outputs.dispatch }}
+          # The publish workflows refuse a tag that does not match the version file, so the
+          # release writes the version there, in the same commit as the changelog.
+          bump-command: |
+            set -e
+            case "$TAG" in
+              console-v*)
+                printf '%s\n' "$VERSION" > src/orbitmesh-console/VERSION
+                exit 0 ;;
+              server-v*)  f=src/orbitmesh-server/OrbitMesh.Server/OrbitMesh.Server.csproj ;;
+              edge-v*)    f=src/orbitmesh-server/OrbitMesh.Edge/OrbitMesh.Edge.csproj ;;
+              updater-v*) f=src/orbitmesh-server/OrbitMesh.Updater/OrbitMesh.Updater.csproj ;;
+              *) echo "unknown component tag: $TAG"; exit 1 ;;
+            esac
+            sed -i "0,/<Version>[^<]*<\/Version>/s//<Version>${VERSION}<\/Version>/" "$f"
+            grep -q "<Version>${VERSION}</Version>" "$f"
