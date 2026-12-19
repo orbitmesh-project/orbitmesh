@@ -3,6 +3,8 @@
 Format: [Keep a Changelog](https://keepachangelog.com/). Versions match the `VERSION` file at
 the root of this project, bumped by `cicd/release-static-site.ps1`.
 
+## [Unreleased]
+
 ## [1.5.2]
 
 Needs Server 1.6.2 or later for the new list.
