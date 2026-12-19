@@ -2,11 +2,16 @@
 # By default this is a DRY RUN: it prints the version, the commits and the release text
 # without changing anything. Untick "Dry run" to publish.
 #
-# Each component has its own tag, changelog and version. Publishing turns "## [Unreleased]" in
-# the component's CHANGELOG.md into "## [X.Y.Z] - date", writes X.Y.Z in the component's version
-# file, commits, tags <component>-vX.Y.Z, creates the GitHub release, then starts the workflows
-# that build and publish that component (a tag pushed by a workflow with GITHUB_TOKEN does not
-# start other workflows by itself). Only the commits that touch the component count for the bump.
+# Each component has its own tag, changelog and version. Publishing turns "## [Unreleased]"
+# in the component's CHANGELOG.md into "## [X.Y.Z] - date", writes X.Y.Z in the component's
+# version file, commits, tags <component>-vX.Y.Z, creates the GitHub release (the tag then
+# starts the build and publish workflows). Only the commits that touch the component count
+# for the bump.
+#
+# It pushes with a GitHub App token (client id in the RELEASE_APP_CLIENT_ID variable, key in
+# the RELEASE_APP_KEY secret): the rulesets of the repository only let that app create the
+# tag and push the release commit, the workflow token cannot. A tag pushed with an app token
+# starts the workflows that run on tags by itself, so nothing is dispatched by hand.
 name: Release
 
 on:
@@ -36,18 +41,23 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write   # changelog and version commit, tag, release
-  actions: write    # start the publish workflows on the tag
-  checks: read      # make sure CI is green
-  statuses: read
+  contents: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
+      - name: Get a token that may push the release commit and the tag
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
 
       - name: Plan the component
         id: plan
@@ -60,30 +70,25 @@ jobs:
             server)
               prefix=server-v
               changelog=$server/OrbitMesh.Server/CHANGELOG.md
-              paths=$server/OrbitMesh.Server,$server/OrbitMesh.Common
-              dispatch=publish-orbitmesh-server.yml,publish-orbitmesh-docker.yml ;;
+              paths=$server/OrbitMesh.Server,$server/OrbitMesh.Common ;;
             edge)
               prefix=edge-v
               changelog=$server/OrbitMesh.Edge/CHANGELOG.md
-              paths=$server/OrbitMesh.Edge,$server/OrbitMesh.Common
-              dispatch=publish-orbitmesh-edge.yml,publish-orbitmesh-docker.yml ;;
+              paths=$server/OrbitMesh.Edge,$server/OrbitMesh.Common ;;
             console)
               prefix=console-v
               changelog=src/orbitmesh-console/CHANGELOG.md
-              paths=src/orbitmesh-console
-              dispatch=publish-orbitmesh-console.yml ;;
+              paths=src/orbitmesh-console ;;
             updater)
               prefix=updater-v
               changelog=$server/OrbitMesh.Updater/CHANGELOG.md
-              paths=$server/OrbitMesh.Updater
-              dispatch=publish-orbitmesh-updater.yml ;;
+              paths=$server/OrbitMesh.Updater ;;
             *) echo "::error::unknown component $COMPONENT"; exit 1 ;;
           esac
           {
             echo "prefix=$prefix"
             echo "changelog=$changelog"
             echo "paths=$paths"
-            echo "dispatch=$dispatch"
           } >> "$GITHUB_OUTPUT"
 
       - uses: orbitmesh-project/.github/actions/release@v1
@@ -91,10 +96,10 @@ jobs:
           bump: ${{ inputs.bump }}
           version: ${{ inputs.version }}
           dry-run: ${{ inputs.dry-run }}
+          token: ${{ steps.app.outputs.token }}
           tag-prefix: ${{ steps.plan.outputs.prefix }}
           changelog: ${{ steps.plan.outputs.changelog }}
           paths: ${{ steps.plan.outputs.paths }}
-          dispatch: ${{ steps.plan.outputs.dispatch }}
           # The publish workflows refuse a tag that does not match the version file, so the
           # release writes the version there, in the same commit as the changelog.
           bump-command: |
