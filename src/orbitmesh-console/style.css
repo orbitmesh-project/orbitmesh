@@ -4,6 +4,9 @@
     --bg-panel: #1b2128;
     --bg-well: #0d1013;
     --border: #2a323c;
+    /* Boundary of an interactive control (button, input, select): 3:1 against the surface around it (WCAG 1.4.11).
+       --border stays for decoration (table rules, card outlines), which has no such requirement. */
+    --border-strong: #68747f;
     --btn-bg: #232b34;
     --btn-bg-hover: #2a323c;
     --text: #e8edf2;
@@ -16,6 +19,18 @@
     --danger-text: #2a0a0a;
     --warning-bg: #ffbf00;
     --warning-text: #2a1e00;
+    /* The same colors used as text on a panel/well (--*-bg is for a filled badge or button with --*-text on top). */
+    --success-fg: var(--success-bg);
+    --danger-fg: var(--danger-bg);
+    --warning-fg: var(--warning-bg);
+    /* Type scale. Body copy is 1rem; everything smaller or larger takes one of these instead of its own em value. */
+    --fs-xs: 0.75rem;
+    --fs-sm: 0.8125rem;
+    --fs-md: 0.875rem;
+    --fs-lg: 1.125rem;
+    --fs-stat: 2rem;
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 :root[data-theme="light"] {
     color-scheme: light;
@@ -23,48 +38,86 @@
     --bg-panel: #ffffff;
     --bg-well: #eef1f4;
     --border: #d8dee5;
+    --border-strong: #78838f;
     --btn-bg: #eef1f4;
     --btn-bg-hover: #dfe4e9;
     --text: #1c232b;
     --text-muted: #5b6672;
-    --accent: #2f7fe0;
+    --accent: #1a66c9;
     --accent-text: #ffffff;
-    --success-bg: #16a34a;
+    --success-bg: #15803d;
     --success-text: #ffffff;
-    --danger-bg: #dc3545;
+    --danger-bg: #c92a3a;
     --danger-text: #ffffff;
-    --warning-bg: #d97706;
+    --warning-bg: #b45309;
     --warning-text: #ffffff;
+    --success-fg: #166534;
+    --warning-fg: #a8480a;
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); }
+/* The header is sticky: without this, tabbing to a control just under it scrolls the control behind the header (WCAG 2.4.11). */
+html { scroll-padding-top: 64px; }
+/* The page container is only focused by code (the skip link), never by Tab: no ring on it. */
+main:focus { outline: none; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.skip-link { position: absolute; left: 8px; top: -100px; z-index: 3000; padding: 8px 14px; border-radius: 6px; background: var(--accent); color: var(--accent-text); font-weight: 600; text-decoration: none; }
+.skip-link:focus { top: 8px; }
+/* One visible focus ring everywhere, solid accent (a half-transparent ring fails 3:1 on the light theme). :where() keeps it
+   at zero specificity, so the per-component rules below can still adjust it (the danger buttons use a red ring). */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The browser default placeholder is a mid gray that fails 4.5:1 on both themes. */
+::placeholder { color: var(--text-muted); opacity: 1; }
+body { margin: 0; font-family: var(--font-sans); line-height: 1.5; background: var(--bg); color: var(--text); }
+/* One look for every text field. :where() keeps it at zero specificity: a component only writes what differs (a width, a
+   panel background), and nothing needs !important to win. Checkboxes, radios, files, ranges and colors keep the browser's own. */
+:where(input:not([type=checkbox], [type=radio], [type=file], [type=range], [type=color], [type=button], [type=submit]), select, textarea) {
+    background: var(--bg);
+    border: 1px solid var(--border-strong);
+    color: inherit;
+    font: inherit;
+    font-size: var(--fs-md);
+    padding: 5px 8px;
+    border-radius: 4px;
+}
+:where(textarea) { line-height: 1.4; }
+/* Figures line up in columns and don't jitter as they change (CPU, RAM, counts, timestamps). */
+.data-table, .stat-value, .badge, .nav-badge, .modal-line, .log-container, .telemetry-value { font-variant-numeric: tabular-nums; }
 #shell { display: flex; flex-direction: column; min-height: 100vh; }
 header { display: flex; align-items: center; gap: 12px; padding: 10px 20px; background: var(--bg-panel); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 100; }
 .header-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+/* Logo: the white artwork on the dark theme, the navy one on the light theme (see Scripts/Brand.js). */
+.brand { display: inline-flex; align-items: center; }
+.brand-logo { display: block; height: 40px; width: auto; }
+.brand-logo-light { display: none; }
+:root[data-theme="light"] .brand-logo-light { display: block; }
+:root[data-theme="light"] .brand-logo-dark { display: none; }
+.login-brand { margin: 0 0 16px; text-align: center; }
+.login-brand .brand { display: flex; justify-content: center; }
+.login-brand .brand-logo { height: 72px; }
 main { padding: 20px; flex: 1; }
-.app-footer { display: flex; flex-wrap: wrap; gap: 4px 20px; padding: 10px 20px; background: var(--bg-panel); border-top: 1px solid var(--border); color: var(--text-muted); font-size: 0.85em; }
-.badge { padding: 2px 10px; border-radius: 10px; font-size: 0.85em; background: var(--btn-bg-hover); }
+.app-footer { display: flex; flex-wrap: wrap; gap: 4px 20px; padding: 10px 20px; background: var(--bg-panel); border-top: 1px solid var(--border); color: var(--text-muted); font-size: var(--fs-sm); }
+.badge { padding: 2px 10px; border-radius: 10px; font-size: var(--fs-sm); background: var(--btn-bg-hover); }
 .badge.connected { background: var(--success-bg); color: var(--success-text); }
 .badge.disconnected { background: var(--danger-bg); color: var(--danger-text); }
 .badge.connecting, .badge.reconnecting { background: var(--warning-bg); color: var(--warning-text); }
-.badge.allow { background: color-mix(in srgb, var(--success-bg) 82%, var(--bg-panel)); color: var(--success-text); }
-.badge.deny { background: color-mix(in srgb, var(--danger-bg) 82%, var(--bg-panel)); color: var(--danger-text); }
+.badge.allow { background: color-mix(in srgb, var(--success-bg) 82%, var(--text)); color: var(--success-text); }
+.badge.deny { background: color-mix(in srgb, var(--danger-bg) 82%, var(--text)); color: var(--danger-text); }
 .login-box { max-width: 320px; margin: 80px auto; padding: 24px; background: var(--bg-panel); border-radius: 8px; }
 .login-box label { display: block; margin-bottom: 12px; }
-.login-box input { width: 100%; padding: 6px; margin-top: 4px; background: var(--bg); border: 1px solid var(--border); color: inherit; border-radius: 4px; }
+.login-box input { width: 100%; margin-top: 4px; }
 .login-box button { width: 100%; padding: 8px; background: var(--accent); border: none; border-radius: 4px; color: var(--accent-text); font-weight: 600; cursor: pointer; }
-.login-box button.secondary { background: transparent; border: 1px solid var(--border); color: inherit; }
+.login-box button.secondary { background: transparent; border: 1px solid var(--border-strong); color: inherit; }
 .login-box .login-or { text-align: center; margin: 12px 0; }
-.error { color: var(--danger-bg); }
-.success-text { color: var(--success-bg); }
+.error { color: var(--danger-fg); }
+.success-text { color: var(--success-fg); }
 .muted { color: var(--text-muted); }
 
-main button {
+main button, .update-panel button {
     padding: 5px 11px;
     min-height: 30px;
     background: var(--btn-bg);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
     color: inherit;
     border-radius: 6px;
     cursor: pointer;
@@ -72,19 +125,19 @@ main button {
     line-height: 1.2;
     transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
-main button:hover:not(:disabled) {
+main button:hover:not(:disabled), .update-panel button:hover:not(:disabled) {
     background: var(--btn-bg-hover);
-    border-color: color-mix(in srgb, var(--border) 70%, var(--accent));
+    border-color: color-mix(in srgb, var(--border-strong) 70%, var(--accent));
 }
-main button:active:not(:disabled) {
+main button:active:not(:disabled), .update-panel button:active:not(:disabled) {
     transform: translateY(1px);
 }
-main button:disabled {
+main button:disabled, .update-panel button:disabled {
     opacity: 0.55;
     cursor: not-allowed;
 }
-main button:focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+main button:focus-visible, .update-panel button:focus-visible {
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 /* .modal-box button:not(.modal-close) (below, "Modal" section) TIES on specificity with a plain
@@ -94,74 +147,127 @@ main button:focus-visible {
    genuinely outrank it instead of depending on where either rule happens to sit in this file. */
 main button.btn-danger, .modal-box button.btn-danger:not(.modal-close) {
     background: color-mix(in srgb, var(--danger-bg) 18%, var(--btn-bg));
-    border-color: color-mix(in srgb, var(--danger-bg) 45%, var(--border));
+    border-color: color-mix(in srgb, var(--danger-bg) 45%, var(--border-strong));
 }
 main button.btn-danger:hover:not(:disabled), .modal-box button.btn-danger:not(.modal-close):hover:not(:disabled) {
     background: color-mix(in srgb, var(--danger-bg) 28%, var(--btn-bg-hover));
-    border-color: color-mix(in srgb, var(--danger-bg) 60%, var(--border));
+    border-color: color-mix(in srgb, var(--danger-bg) 60%, var(--border-strong));
 }
 main button.btn-danger:focus-visible, .modal-box button.btn-danger:not(.modal-close):focus-visible {
-    outline-color: color-mix(in srgb, var(--danger-bg) 55%, transparent);
+    outline-color: var(--danger-bg);
 }
 main button.btn-deploy, .modal-box button.btn-deploy:not(.modal-close) {
     background: color-mix(in srgb, var(--success-bg) 18%, var(--btn-bg));
-    border-color: color-mix(in srgb, var(--success-bg) 45%, var(--border));
+    border-color: color-mix(in srgb, var(--success-bg) 45%, var(--border-strong));
 }
 main button.btn-deploy:hover:not(:disabled), .modal-box button.btn-deploy:not(.modal-close):hover:not(:disabled) {
     background: color-mix(in srgb, var(--success-bg) 28%, var(--btn-bg-hover));
-    border-color: color-mix(in srgb, var(--success-bg) 60%, var(--border));
+    border-color: color-mix(in srgb, var(--success-bg) 60%, var(--border-strong));
 }
+/* Primary action: the one thing a form or a page is for ("Add", "Approve", "Deploy a package", "Save"). One per group, so the
+   other buttons stay visibly secondary. */
+main button.btn-primary, .modal-box button.btn-primary:not(.modal-close) {
+    background: var(--accent);
+    border-color: transparent;
+    color: var(--accent-text);
+    font-weight: 600;
+}
+main button.btn-primary:hover:not(:disabled), .modal-box button.btn-primary:not(.modal-close):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 85%, var(--text) 15%);
+    border-color: transparent;
+}
+
+/* Labelled field with its error underneath (see Edges.js): the label stays visible, the error is tied to the field with
+   aria-describedby and cleared as soon as the value is valid. */
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field > label { font-size: var(--fs-sm); color: var(--text-muted); }
+.field-error { margin: 0; color: var(--danger-fg); font-size: var(--fs-sm); }
+input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--danger-fg) !important; }
+.form-row { align-items: flex-end; }
+
+/* "More actions" menu of a table row (see Scripts/ActionMenu.js). The list is position:fixed, placed by the component. */
+.action-menu { display: inline-block; }
+.action-menu-trigger { display: inline-flex; align-items: center; justify-content: center; padding: 5px 8px; }
+.action-menu-panel {
+    position: fixed;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 170px;
+    padding: 4px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+}
+.actions .action-menu-panel button { margin: 0; }
+.action-menu-panel button { width: 100%; text-align: left; background: none; border-color: transparent; }
+.action-menu-panel button:hover:not(:disabled) { background: var(--btn-bg-hover); border-color: transparent; }
+.action-menu-panel button.btn-danger { color: var(--danger-fg); background: none; border-color: transparent; }
+.action-menu-panel button.btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-bg) 18%, var(--bg-panel)); border-color: transparent; }
+
 .repo-row { display: flex; align-items: center; gap: 14px; padding: 10px 4px; border-bottom: 1px solid var(--border); }
 .repo-row:last-child { border-bottom: none; }
 .repo-row .repo-main { flex: 1; min-width: 0; }
 .repo-row .repo-name { font-weight: 600; }
-.repo-row .repo-desc { color: var(--text-muted); font-size: 0.9em; }
+.repo-row .repo-desc { color: var(--text-muted); font-size: var(--fs-md); }
 
 .stat-cards { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
 .stat-card { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; min-width: 160px; flex: 1; }
 .stat-card.attention { border-color: var(--warning-bg); }
-.stat-value { font-size: 2em; font-weight: 700; }
-.stat-label { color: var(--text-muted); font-size: 0.85em; margin-top: 4px; }
-.config-editor { width: 100%; height: 60vh; font-family: monospace; font-size: 0.85em; background: var(--bg-well); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 10px; }
-.log-list { list-style: none; padding: 0; font-family: monospace; font-size: 0.9em; }
+.stat-value { font-size: var(--fs-stat); font-weight: 700; }
+.stat-label { color: var(--text-muted); font-size: var(--fs-sm); margin-top: 4px; }
+/* Attention is flagged by an icon as well as the amber border: color alone is lost on a color-blind or monochrome screen. */
+.stat-flag { color: var(--warning-fg); vertical-align: -2px; margin-right: 5px; }
+.config-editor { width: 100%; height: 60vh; font-family: var(--font-mono); font-size: var(--fs-sm); background: var(--bg-well); border-radius: 6px; padding: 10px; }
+.log-list { list-style: none; padding: 0; font-family: var(--font-mono); font-size: var(--fs-md); }
 .log-list li { padding: 2px 0; border-bottom: 1px solid var(--border); }
 
 nav { display: flex; gap: 4px; flex-wrap: wrap; }
 nav a { color: var(--text-muted); text-decoration: none; padding: 4px 10px; border-radius: 4px; }
 nav a.router-link-active { color: var(--text); background: var(--border); }
-.nav-badge { background: var(--danger-bg); color: var(--danger-text); border-radius: 999px; padding: 0 6px; font-size: 0.75em; font-weight: 600; margin-left: 5px; }
+.nav-badge { background: var(--danger-bg); color: var(--danger-text); border-radius: 999px; padding: 0 6px; font-size: var(--fs-xs); font-weight: 600; margin-left: 5px; }
 
 .nav-group { position: relative; }
-.nav-group-label { display: inline-block; color: var(--text-muted); padding: 4px 10px; border-radius: 4px; cursor: default; }
+/* A real <button> (focusable, Enter/Space), reset to look like the nav links next to it. */
+.nav-group-label { display: inline-block; background: none; border: 0; font: inherit; color: var(--text-muted); padding: 4px 10px; border-radius: 4px; cursor: pointer; }
 .nav-group-label::after { content: "\25BE"; font-size: 0.7em; margin-left: 4px; }
+.nav-group-label:hover, .nav-group.open > .nav-group-label { color: var(--text); }
 .nav-group.router-link-active > .nav-group-label { color: var(--text); background: var(--border); }
 .nav-dropdown { display: none; flex-direction: column; gap: 2px; position: absolute; top: 100%; left: 0; z-index: 20; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; padding: 4px; min-width: 140px; }
-.nav-group:hover .nav-dropdown, .nav-group:focus-within .nav-dropdown { display: flex; }
+/* Opened by the button (click / keyboard); on a pointer that can hover, hovering still opens it too. */
+.nav-group.open .nav-dropdown { display: flex; }
+@media (hover: hover) { .nav-group:hover .nav-dropdown { display: flex; } }
 .nav-dropdown a { white-space: nowrap; }
 
-.theme-toggle { background: var(--btn-bg); border: 1px solid var(--border); color: inherit; border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 1.1em; line-height: 1; }
+.theme-toggle { background: var(--btn-bg); border: 1px solid var(--border-strong); color: inherit; border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: var(--fs-lg); line-height: 1; }
 .theme-toggle:hover { background: var(--btn-bg-hover); }
 
 .header-btn {
     background: var(--btn-bg);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
     color: inherit;
     border-radius: 4px;
     padding: 3px 8px;
     cursor: pointer;
     line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     transition: background 120ms ease, border-color 120ms ease;
 }
+.icon { flex-shrink: 0; }
 .header-btn:hover {
     background: var(--btn-bg-hover);
 }
 .header-btn:focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
 .update-bell { position: relative; }
-.update-bell > button { font-size: 1.1em; min-width: 34px; }
+.update-bell > button { font-size: var(--fs-lg); min-width: 34px; }
 .update-bell > button.badge {
     background: var(--warning-bg);
     border-color: color-mix(in srgb, var(--warning-bg) 60%, var(--border));
@@ -172,14 +278,16 @@ nav a.router-link-active { color: var(--text); background: var(--border); }
 
 .console-log { display: flex; flex-direction: column; height: calc(100vh - 100px); }
 .log-filters { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-shrink: 0; }
-.log-filters input, .log-filters select { background: var(--bg-panel); border: 1px solid var(--border); color: inherit; padding: 4px 8px; border-radius: 4px; }
-.log-container { flex: 1; overflow-y: auto; background: var(--bg-well); border: 1px solid var(--border); border-radius: 6px; padding: 10px; font-family: monospace; font-size: 0.85em; }
+.log-filters input, .log-filters select { background: var(--bg-panel); }
+.log-container { flex: 1; overflow-y: auto; background: var(--bg-well); border: 1px solid var(--border); border-radius: 6px; padding: 10px; font-family: var(--font-mono); font-size: var(--fs-sm); }
 .log-container > div { padding: 1px 0; white-space: pre-wrap; word-break: break-word; }
+/* The level is spelled out in each line (not only tinted), so the list still reads without color. */
+.log-level { display: inline-block; min-width: 5.5ch; font-weight: 700; text-transform: uppercase; }
 .log-empty { color: var(--text-muted); font-style: italic; }
 .log-debug { color: var(--text-muted); }
 .log-info { color: var(--text); }
-.log-warn { color: var(--warning-bg); }
-.log-error, .log-fatal { color: var(--danger-bg); }
+.log-warn { color: var(--warning-fg); }
+.log-error, .log-fatal { color: var(--danger-fg); }
 
 /* table-layout:fixed, not the default "auto" - inside this app's flex-based #shell/main layout,
    an auto-layout table sizes itself from its cells' content instead of reliably stretching to its
@@ -199,8 +307,9 @@ nav a.router-link-active { color: var(--text); background: var(--border); }
    against the app's own real column-width recipe: still width:100% (not stuck at min-content) once
    the viewport is wide enough, genuinely scrollable once it isn't. */
 .table-scroll { overflow-x: auto; }
+.data-table { line-height: 1.4; }
 .data-table th, .data-table td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); overflow-wrap: break-word; }
-.data-table th { color: var(--text-muted); font-weight: 500; text-transform: uppercase; font-size: 0.8em; }
+.data-table th { color: var(--text-muted); font-weight: 500; text-transform: uppercase; font-size: var(--fs-sm); }
 
 .so-table { table-layout: fixed; }
 .so-table th:nth-child(1), .so-table td:nth-child(1) { width: 24%; }
@@ -215,13 +324,13 @@ nav a.router-link-active { color: var(--text); background: var(--border); }
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-    font-size: 0.9em;
+    font-family: var(--font-mono);
+    font-size: var(--fs-md);
 }
 
 .handler-row { display: flex; gap: 20px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .handler-info { flex: 1 1 220px; min-width: 180px; }
-.handler-info .empty { display: block; margin-top: 2px; font-size: 0.9em; }
+.handler-info .empty { display: block; margin-top: 2px; font-size: var(--fs-md); }
 .handler-params { flex: 2 1 320px; }
 .handler-params:empty { flex: 0; }
 .handler-actions { flex: 0 0 auto; display: flex; flex-direction: column; gap: 4px; margin-left: auto; }
@@ -235,16 +344,15 @@ nav a.router-link-active { color: var(--text); background: var(--border); }
 .detail-columns { display: grid; grid-template-columns: 2fr 0.8fr 1.2fr; gap: 20px; padding: 10px; }
 .detail-columns h4 { margin: 0 0 8px 0; color: var(--text-muted); }
 .detail-columns label { display: block; margin-bottom: 6px; }
+.detail-columns input + button { margin-top: 8px; }
 .setting-row { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 8px; }
 .setting-row label { flex-shrink: 0; width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-top: 4px; }
 .setting-row input, .setting-row textarea, .setting-row .code-editor { flex: 1; min-width: 0; }
-.setting-row textarea { font-family: monospace; font-size: 0.85em; resize: vertical; background: var(--bg); border: 1px solid var(--border); color: inherit; padding: 3px 6px; border-radius: 4px; }
+.setting-row textarea { font-family: var(--font-mono); font-size: var(--fs-sm); resize: vertical; }
 .setting-row input[type=checkbox] { flex: none; width: auto; }
-.detail-columns input[type=text], .detail-columns input:not([type]) { background: var(--bg); border: 1px solid var(--border); color: inherit; padding: 3px 6px; border-radius: 4px; }
-.upload-button { display: inline-block; padding: 6px 14px; background: var(--btn-bg); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; margin-right: 8px; }
+.upload-button { display: inline-block; padding: 6px 14px; background: var(--btn-bg); border: 1px solid var(--border-strong); border-radius: 4px; cursor: pointer; margin-right: 8px; }
 .deploy-form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; margin-bottom: 20px; }
 .deploy-form h3 { width: 100%; margin: 0 0 4px 0; color: var(--text-muted); font-weight: 500; }
-.deploy-form select, .deploy-form input[type=text], .deploy-form input:not([type]) { background: var(--bg); border: 1px solid var(--border); color: inherit; padding: 5px 8px; border-radius: 4px; }
 
 .sso-form { flex-direction: column; align-items: stretch; }
 .sso-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: normal; }
@@ -254,21 +362,21 @@ nav a.router-link-active { color: var(--text); background: var(--border); }
 .sso-mapping-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .scope-matrix { display: flex; flex-wrap: wrap; gap: 16px; width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px 14px; }
 .scope-group { display: flex; flex-direction: column; gap: 3px; min-width: 130px; }
-.scope-group strong { font-size: 0.75em; text-transform: uppercase; color: var(--text-muted); margin-bottom: 2px; }
+.scope-group strong { font-size: var(--fs-xs); text-transform: uppercase; color: var(--text-muted); margin-bottom: 2px; }
 .scope-group label { display: flex; align-items: center; gap: 6px; font-weight: normal; width: auto; }
 
-.value-preview { margin: 0; max-width: 400px; max-height: 150px; overflow: auto; font-size: 0.85em; background: var(--bg-well); padding: 6px; border-radius: 4px; }
+.value-preview { margin: 0; max-width: 400px; max-height: 150px; overflow: auto; font-size: var(--fs-sm); background: var(--bg-well); padding: 6px; border-radius: 4px; }
 .param-row { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
-.param-row label { flex-shrink: 0; width: 140px; font-size: 0.85em; color: var(--text-muted); }
-.param-row input { flex: 1; background: var(--bg); border: 1px solid var(--border); color: inherit; padding: 3px 6px; border-radius: 4px; }
+.param-row label { flex-shrink: 0; width: 140px; font-size: var(--fs-sm); color: var(--text-muted); }
+.param-row input { flex: 1; }
 
 .code-editor { max-height: 320px; overflow-y: auto; border-radius: 4px; }
-.code-editor .CodeMirror { height: auto; border: 1px solid var(--border); border-radius: 4px; font-size: 0.85em; }
+.code-editor .CodeMirror { height: auto; border: 1px solid var(--border-strong); border-radius: 4px; font-size: var(--fs-sm); }
 
 .modal-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px; }
 .modal-box { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; max-width: 700px; width: 100%; max-height: 85vh; overflow-y: auto; }
 .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; }
-.modal-header h3 { margin: 0; font-size: 1.1em; word-break: break-word; }
+.modal-header h3 { margin: 0; font-size: var(--fs-lg); word-break: break-word; }
 .modal-close {
     width: 32px;
     height: 32px;
@@ -276,7 +384,7 @@ nav a.router-link-active { color: var(--text); background: var(--border); }
     align-items: center;
     justify-content: center;
     background: var(--btn-bg);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
     border-radius: 8px;
     color: inherit;
     font-size: 1.35em;
@@ -292,7 +400,7 @@ nav a.router-link-active { color: var(--text); background: var(--border); }
     transform: translateY(1px);
 }
 .modal-close:focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 .modal-footer { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
@@ -301,7 +409,7 @@ nav a.router-link-active { color: var(--text); background: var(--border); }
     padding: 6px 12px;
     min-height: 32px;
     background: var(--btn-bg);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
     color: inherit;
     border-radius: 8px;
     cursor: pointer;
@@ -310,13 +418,13 @@ nav a.router-link-active { color: var(--text); background: var(--border); }
 }
 .modal-box button:not(.modal-close):hover:not(:disabled) {
     background: var(--btn-bg-hover);
-    border-color: color-mix(in srgb, var(--border) 70%, var(--accent));
+    border-color: color-mix(in srgb, var(--border-strong) 70%, var(--accent));
 }
 .modal-box button:not(.modal-close):active:not(:disabled) {
     transform: translateY(1px);
 }
 .modal-box button:not(.modal-close):focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 .modal-box button:not(.modal-close):disabled {
@@ -329,7 +437,7 @@ nav a.router-link-active { color: var(--text); background: var(--border); }
     color: var(--accent-text);
 }
 .modal-footer > button:last-child:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--accent) 85%, #ffffff 15%);
+    background: color-mix(in srgb, var(--accent) 85%, var(--text) 15%);
     border-color: transparent;
 }
 .modal-body a { color: var(--accent); cursor: pointer; }
@@ -342,12 +450,11 @@ nav a.router-link-active { color: var(--text); background: var(--border); }
 .modal-line { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 4px 0; flex-wrap: wrap; }
 .modal-line .muted { color: var(--text-muted); }
 .modal-block { margin-top: 12px; }
-.modal-block-label { display: block; color: var(--text-muted); font-size: 0.8em; text-transform: uppercase; margin-bottom: 4px; }
+.modal-block-label { display: block; color: var(--text-muted); font-size: var(--fs-sm); text-transform: uppercase; margin-bottom: 4px; }
 
 .rule-row { display: flex; gap: 10px; align-items: flex-end; margin-bottom: 8px; flex-wrap: wrap; }
 .rule-field { display: flex; flex-direction: column; gap: 2px; }
-.rule-field label { font-size: 0.75em; color: var(--text-muted); text-transform: uppercase; }
-.rule-field input, .rule-field select { background: var(--bg); border: 1px solid var(--border); color: inherit; padding: 4px 6px; border-radius: 4px; }
+.rule-field label { font-size: var(--fs-xs); color: var(--text-muted); text-transform: uppercase; }
 
 @media (max-width: 640px) {
     .modal-footer-left,
@@ -383,20 +490,51 @@ nav a.router-link-active { color: var(--text); background: var(--border); }
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
     color: var(--text);
 }
-.toast span { flex: 1; font-size: 0.9em; }
+.toast span { flex: 1; font-size: var(--fs-md); }
 .toast-success { border-left-color: var(--success-bg); }
 .toast-error { border-left-color: var(--danger-bg); }
 .toast-close {
+    display: inline-flex;
+    align-items: center;
     background: none;
     border: none;
     color: var(--text-muted);
-    font-size: 1.1em;
     line-height: 1;
     cursor: pointer;
-    padding: 0 2px;
+    padding: 4px;
+    border-radius: 4px;
 }
 .toast-close:hover { color: var(--text); }
+
+/* The modal box takes focus by code when nothing inside it can (see Modal.js): no ring on the box itself. */
+.modal-box:focus { outline: none; }
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
 
 .toast-enter-active, .toast-leave-active { transition: opacity 0.2s ease, transform 0.2s ease; }
 .toast-enter-from { opacity: 0; transform: translateX(24px); }
 .toast-leave-to { opacity: 0; transform: translateX(24px); }
+
+/* Utilities: the few one-off layout tweaks the templates used to write as style="". Kept last so they win over component rules. */
+.w-full { width: 100%; }
+.flex-1 { flex: 1; }
+.d-block { display: block; }
+.m-0 { margin: 0; }
+.mt-8 { margin-top: 8px; }
+.mt-10 { margin-top: 10px; }
+.mt-12 { margin-top: 12px; }
+.mt-24 { margin-top: 24px; }
+.mb-8 { margin-bottom: 8px; }
+.mb-10 { margin-bottom: 10px; }
+.ml-8 { margin-left: 8px; }
+.ml-12 { margin-left: 12px; }
+.indent-28 { padding-left: 28px; }
+.text-sm { font-size: var(--fs-sm); }
+.mono { font-family: var(--font-mono); }
+.hint { margin-top: -4px; color: var(--text-muted); }
+.compact-list { margin: 6px 0 0 18px; }
+.inline-actions { display: flex; gap: 10px; align-items: center; }
+.detail-columns.cols-1 { grid-template-columns: 1fr; }
+.detail-columns.cols-3 { grid-template-columns: repeat(3, 1fr); }

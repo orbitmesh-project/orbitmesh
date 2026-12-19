@@ -142,7 +142,7 @@ export default {
             await this.load();
         },
         async remove(task) {
-            if (!(await store.confirm(`Remove scheduled task '${task.Name}'?`))) {
+            if (!(await store.confirm(`Remove scheduled task '${task.Name}'?`, { title: "Remove scheduled task", confirmLabel: "Remove", danger: true }))) {
                 return;
             }
             this.removing[task.Name] = true;
@@ -228,7 +228,7 @@ export default {
                         </tr>
                         <tr v-if="expanded === task.Name">
                             <td colspan="7" class="detail-panel">
-                                <div class="detail-columns" style="grid-template-columns: 1fr;">
+                                <div class="detail-columns cols-1">
                                     <div>
                                         <h4>Edit '{{ editTask.Name }}'</h4>
                                         <div class="setting-row">
@@ -249,7 +249,7 @@ export default {
                                             </div>
                                         </div>
                                         <p class="empty">Target (Edge/Package/Handler) can't be changed here - remove and re-add to retarget.</p>
-                                        <div style="margin-top:8px;"><button :disabled="saving" @click="saveTask">{{ saving ? 'Saving...' : 'Save' }}</button></div>
+                                        <div class="mt-8"><button :disabled="saving" @click="saveTask">{{ saving ? 'Saving...' : 'Save' }}</button></div>
                                     </div>
                                 </div>
                             </td>

@@ -1,11 +1,15 @@
 import { store } from "../Scripts/store.js";
 import * as api from "../Scripts/management-api.js";
+import Modal from "../Scripts/Modal.js";
+import ActionMenu from "../Scripts/ActionMenu.js";
 
 export default {
+    // Modal was used in the template below without ever being registered: the access-key dialog rendered inline, with no Close button.
+    components: { Modal, ActionMenu },
     data() {
         return {
             store, expanded: null, editCredential: "", saving: false, removing: {}, restarting: {}, checkingUpdate: {},
-            newEdge: { name: "", credential: "" }, creating: false,
+            newEdge: { name: "", credential: "" }, creating: false, errors: { newName: null, newCredential: null }, pendingErrors: {},
             pendingEdges: [], pendingNames: {}, approving: {}, dismissing: {}, pendingPollHandle: null,
             revealDialog: null, revealAck: false
         };
@@ -42,13 +46,18 @@ export default {
             await store.loadEdges();
         },
         async createEdge() {
-            if (!this.newEdge.name || !this.newEdge.credential) {
-                store.notify("Name and credential are both required.", "error");
+            // Say what is wrong next to the field (a toast is gone before it can be acted on), and put focus on the first one.
+            this.errors = {
+                newName: this.newEdge.name.trim() ? null : "Enter a name for the edge.",
+                newCredential: this.newEdge.credential ? null : "Choose the credential this edge will use."
+            };
+            if (this.errors.newName || this.errors.newCredential) {
+                this.$refs[this.errors.newName ? "newName" : "newCredential"]?.focus();
                 return;
             }
             this.creating = true;
             try {
-                await api.upsertEdge(this.newEdge.name, this.newEdge.credential);
+                await api.upsertEdge(this.newEdge.name.trim(), this.newEdge.credential);
                 await this.afterConfigWrite();
                 this.newEdge = { name: "", credential: "" };
             } finally {
@@ -76,7 +85,7 @@ export default {
         },
         async remove(s) {
             const name = s.Description.EdgeName;
-            if (!(await store.confirm(`Remove edge '${name}'? Its packages will no longer be able to connect.`))) {
+            if (!(await store.confirm(`Remove edge '${name}'? Its packages will no longer be able to connect.`, { title: "Remove edge", confirmLabel: "Remove", danger: true }))) {
                 return;
             }
             this.removing[name] = true;
@@ -89,7 +98,7 @@ export default {
         },
         async restart(s) {
             const name = s.Description.EdgeName;
-            if (!(await store.confirm(`Restart edge '${name}'? It will reconnect after the process relaunches.`))) {
+            if (!(await store.confirm(`Restart edge '${name}'? It will reconnect after the process relaunches.`, { title: "Restart edge", confirmLabel: "Restart" }))) {
                 return;
             }
             this.restarting[name] = true;
@@ -126,7 +135,8 @@ export default {
         async approvePending(p) {
             const name = (this.pendingNames[p.InstanceId] || "").trim();
             if (!name) {
-                store.notify("Name is required.", "error");
+                this.pendingErrors[p.InstanceId] = "Enter a name for this edge.";
+                document.getElementById("pending-name-" + p.InstanceId)?.focus();
                 return;
             }
             this.approving[p.InstanceId] = true;
@@ -147,7 +157,7 @@ export default {
             }
         },
         async dismissPending(p) {
-            if (!(await store.confirm(`Dismiss '${p.EdgeName}'? It can reappear here if it keeps trying to connect.`))) {
+            if (!(await store.confirm(`Dismiss '${p.EdgeName}'? It can reappear here if it keeps trying to connect.`, { title: "Dismiss edge", confirmLabel: "Dismiss", danger: true }))) {
                 return;
             }
             this.dismissing[p.InstanceId] = true;
@@ -176,18 +186,30 @@ export default {
     template: `
         <div>
             <h2>Edges</h2>
-            <div class="deploy-form">
+            <form class="deploy-form form-row" novalidate @submit.prevent="createEdge">
                 <h3>Add edge</h3>
-                <input v-model="newEdge.name" placeholder="Edge name" />
-                <select v-model="newEdge.credential">
-                    <option value="" disabled>Credential...</option>
-                    <option v-for="c in (store.credentials || [])" :key="c.Name" :value="c.Name">{{ c.Name }}</option>
-                </select>
-                <button :disabled="creating" @click="createEdge">{{ creating ? 'Adding...' : 'Add' }}</button>
-            </div>
+                <div class="field">
+                    <label for="new-edge-name">Edge name <span aria-hidden="true">*</span></label>
+                    <input id="new-edge-name" ref="newName" v-model="newEdge.name" placeholder="Edge name" autocomplete="off" aria-required="true"
+                           :aria-invalid="errors.newName ? 'true' : null" :aria-describedby="errors.newName ? 'new-edge-name-error' : null"
+                           @input="errors.newName = null" />
+                    <p v-if="errors.newName" id="new-edge-name-error" class="field-error" role="alert">{{ errors.newName }}</p>
+                </div>
+                <div class="field">
+                    <label for="new-edge-credential">Credential <span aria-hidden="true">*</span></label>
+                    <select id="new-edge-credential" ref="newCredential" v-model="newEdge.credential" aria-required="true"
+                            :aria-invalid="errors.newCredential ? 'true' : null" :aria-describedby="errors.newCredential ? 'new-edge-credential-error' : null"
+                            @change="errors.newCredential = null">
+                        <option value="" disabled>Credential...</option>
+                        <option v-for="c in (store.credentials || [])" :key="c.Name" :value="c.Name">{{ c.Name }}</option>
+                    </select>
+                    <p v-if="errors.newCredential" id="new-edge-credential-error" class="field-error" role="alert">{{ errors.newCredential }}</p>
+                </div>
+                <button type="submit" class="btn-primary" :disabled="creating">{{ creating ? 'Adding...' : 'Add' }}</button>
+            </form>
             <div v-if="store.managementAvailable && pendingEdges.length > 0" class="deploy-form">
                 <h3>Pending edges</h3>
-                <p style="margin-top:-4px;color:var(--text-muted,#888)">Waiting for approval - a matching credential and edge entry are created for you on approval. Everything in the first columns is self-declared by whoever enrolled, unauthenticated: only approve an edge you recognize (machine, platform and address).</p>
+                <p class="hint">Waiting for approval - a matching credential and edge entry are created for you on approval. Everything in the first columns is self-declared by whoever enrolled, unauthenticated: only approve an edge you recognize (machine, platform and address).</p>
                 <div class="table-scroll">
                 <table class="data-table">
                     <thead>
@@ -201,9 +223,14 @@ export default {
                             <td>{{ p.RemoteIp }}</td>
                             <td>{{ new Date(p.FirstSeenUtc).toLocaleString() }}</td>
                             <td>{{ new Date(p.LastSeenUtc).toLocaleString() }}</td>
-                            <td><input v-model="pendingNames[p.InstanceId]" placeholder="Name" style="width:100%" /></td>
+                            <td>
+                                <input class="w-full" :id="'pending-name-' + p.InstanceId" v-model="pendingNames[p.InstanceId]" placeholder="Name" aria-label="Approve as (edge name)"
+                                       :aria-invalid="pendingErrors[p.InstanceId] ? 'true' : null" :aria-describedby="pendingErrors[p.InstanceId] ? 'pending-name-error-' + p.InstanceId : null"
+                                       @input="pendingErrors[p.InstanceId] = null" />
+                                <p v-if="pendingErrors[p.InstanceId]" :id="'pending-name-error-' + p.InstanceId" class="field-error" role="alert">{{ pendingErrors[p.InstanceId] }}</p>
+                            </td>
                             <td class="actions">
-                                <button :disabled="approving[p.InstanceId]" @click="approvePending(p)">{{ approving[p.InstanceId] ? 'Approving...' : 'Approve' }}</button>
+                                <button type="button" class="btn-primary" :disabled="approving[p.InstanceId]" @click="approvePending(p)">{{ approving[p.InstanceId] ? 'Approving...' : 'Approve' }}</button>
                                 <button class="btn-danger" :disabled="dismissing[p.InstanceId]" @click="dismissPending(p)">Dismiss</button>
                             </td>
                         </tr>
@@ -214,7 +241,7 @@ export default {
             <div class="table-scroll">
             <table class="data-table">
                 <thead>
-                    <tr><th style="width:150px">Name</th><th style="width:130px">Status</th><th style="width:150px">Machine</th><th>OS</th><th style="width:90px">Runtime</th><th style="width:90px">Version</th><th style="width:130px">Credential</th><th style="width:90px">Packages</th><th style="width:420px">Actions</th></tr>
+                    <tr><th style="width:150px">Name</th><th style="width:130px">Status</th><th style="width:150px">Machine</th><th>OS</th><th style="width:90px">Runtime</th><th style="width:90px">Version</th><th style="width:130px">Credential</th><th style="width:90px">Packages</th><th style="width:170px">Actions</th></tr>
                 </thead>
                 <tbody>
                     <template v-for="s in edgeList" :key="s.Description.EdgeName">
@@ -228,10 +255,12 @@ export default {
                             <td>{{ s.Credential || '-' }}</td>
                             <td>{{ packageCount(s.Description.EdgeName) }}</td>
                             <td class="actions" v-if="store.managementAvailable">
-                                <button @click="toggleManage(s)">{{ expanded === s.Description.EdgeName ? 'Close' : 'Manage' }}</button>
-                                <button :disabled="restarting[s.Description.EdgeName]" @click="restart(s)">{{ restarting[s.Description.EdgeName] ? 'Restarting...' : 'Restart' }}</button>
-                                <button :disabled="checkingUpdate[s.Description.EdgeName]" @click="checkForUpdate(s)">{{ checkingUpdate[s.Description.EdgeName] ? 'Checking...' : 'Check for update' }}</button>
-                                <button class="btn-danger" :disabled="removing[s.Description.EdgeName]" @click="remove(s)">Remove</button>
+                                <button type="button" :aria-expanded="expanded === s.Description.EdgeName ? 'true' : 'false'" @click="toggleManage(s)">{{ expanded === s.Description.EdgeName ? 'Close' : 'Manage' }}</button>
+                                <action-menu :label="'More actions for ' + s.Description.EdgeName">
+                                    <button type="button" role="menuitem" :disabled="restarting[s.Description.EdgeName]" @click="restart(s)">{{ restarting[s.Description.EdgeName] ? 'Restarting...' : 'Restart' }}</button>
+                                    <button type="button" role="menuitem" :disabled="checkingUpdate[s.Description.EdgeName]" @click="checkForUpdate(s)">{{ checkingUpdate[s.Description.EdgeName] ? 'Checking...' : 'Check for update' }}</button>
+                                    <button type="button" role="menuitem" class="btn-danger" :disabled="removing[s.Description.EdgeName]" @click="remove(s)">Remove edge</button>
+                                </action-menu>
                             </td>
                         </tr>
                         <tr v-if="expanded === s.Description.EdgeName">
@@ -243,7 +272,7 @@ export default {
                                             <option v-for="c in (store.credentials || [])" :key="c.Name" :value="c.Name">{{ c.Name }}</option>
                                         </select>
                                     </div>
-                                    <button :disabled="saving" @click="saveCredential(s)">{{ saving ? 'Saving...' : 'Save' }}</button>
+                                    <button type="button" class="btn-primary" :disabled="saving" @click="saveCredential(s)">{{ saving ? 'Saving...' : 'Save' }}</button>
                                 </div>
                             </td>
                         </tr>
@@ -255,9 +284,9 @@ export default {
             <modal :show="!!revealDialog" :title="revealDialog ? revealDialog.name + ' - ' + revealDialog.label : ''" @close="closeReveal">
                 <template v-if="revealDialog">
                     <p>The edge picks this up automatically on its next status poll (within ~5s) and restarts. Copy it now, it won't be shown again - this is also the value to paste into this edge's <code>appsettings.json</code> (<code>Edge.OrbitMeshAccessKey</code>) if it needs to be applied by hand.</p>
-                    <p><input :value="revealDialog.value" readonly style="width:100%;font-family:monospace" @focus="$event.target.select()" /></p>
+                    <p><input class="w-full mono" :value="revealDialog.value" readonly @focus="$event.target.select()" /></p>
                     <button type="button" @click="copyRevealed">Copy</button>
-                    <label style="display:block;margin-top:12px;"><input type="checkbox" v-model="revealAck" /> I've saved this value</label>
+                    <label class="d-block mt-12"><input type="checkbox" v-model="revealAck" /> I've saved this value</label>
                 </template>
                 <template #footer>
                     <button :disabled="!revealAck" @click="closeReveal">Close</button>
