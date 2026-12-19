@@ -169,7 +169,7 @@ export default {
             return !!credential.ExpiresUtc && new Date(credential.ExpiresUtc) <= new Date();
         },
         async rotateToken(credential) {
-            if (!(await store.confirm(`Rotate the token '${credential.Name}'? The current one stops working as soon as you confirm, and the new one is shown only once.`))) {
+            if (!(await store.confirm(`Rotate the token '${credential.Name}'? The current one stops working as soon as you confirm, and the new one is shown only once.`, { title: "Rotate token", confirmLabel: "Rotate", danger: true }))) {
                 return;
             }
             const rotated = await api.rotateToken(credential.Name);
@@ -196,7 +196,7 @@ export default {
             return (credential.EffectiveScopes || credential.Scopes || []).join(", ") || "No scopes granted.";
         },
         async remove(credential) {
-            if (!(await store.confirm(`Remove credential '${credential.Name}'? Any package or edge using it will be denied access.`))) {
+            if (!(await store.confirm(`Remove credential '${credential.Name}'? Any package or edge using it will be denied access.`, { title: "Remove credential", confirmLabel: "Remove", danger: true }))) {
                 return;
             }
             await api.removeCredential(credential.Name);
@@ -354,7 +354,7 @@ export default {
             return (client.Scopes || []).length === 0 ? "None" : client.Scopes.join(", ");
         },
         async endPairing(client, device) {
-            if (!(await store.confirm(`End the pairing of this screen (${client.ClientId}, paired ${this.timeLabel(device.PairedUtc)})? It stops renewing itself and asks to be paired again within a few minutes.`))) {
+            if (!(await store.confirm(`End the pairing of this screen (${client.ClientId}, paired ${this.timeLabel(device.PairedUtc)})? It stops renewing itself and asks to be paired again within a few minutes.`, { title: "End pairing", confirmLabel: "End pairing", danger: true }))) {
                 return;
             }
             this.endingPairing[device.Id] = true;
@@ -407,13 +407,13 @@ export default {
             <h2>Credentials</h2>
             <div class="deploy-form">
                 <h3>Authorize a device</h3>
-                <p style="margin-top:-4px;color:var(--text-muted,#888)">A screen with no keyboard (a kiosk) shows a code when it asks to be paired. Type it here to approve it: it then acts with the scopes of its OAuth client (Auth:OAuth:Clients in the configuration).</p>
+                <p class="hint">A screen with no keyboard (a kiosk) shows a code when it asks to be paired. Type it here to approve it: it then acts with the scopes of its OAuth client (Auth:OAuth:Clients in the configuration).</p>
                 <input v-model="deviceCode" placeholder="Code shown on the screen" style="width:260px" @keyup.enter="approveDevice" />
                 <button :disabled="approvingDevice || !deviceCode.trim()" @click="approveDevice">{{ approvingDevice ? 'Approving...' : 'Approve' }}</button>
             </div>
             <div v-if="oauthClients.length > 0" class="deploy-form">
                 <h3>OAuth clients and paired screens</h3>
-                <p style="margin-top:-4px;color:var(--text-muted,#888)">The scripts, dashboards and screens allowed to ask the Server for tokens (<code>Auth:OAuth:Clients</code> in the configuration, where they are edited). A screen paired through the device flow is listed under its client until its pairing ends or it can no longer renew itself.</p>
+                <p class="hint">The scripts, dashboards and screens allowed to ask the Server for tokens (<code>Auth:OAuth:Clients</code> in the configuration, where they are edited). A screen paired through the device flow is listed under its client until its pairing ends or it can no longer renew itself.</p>
                 <div class="table-scroll">
                 <table class="data-table">
                     <thead>
@@ -422,19 +422,19 @@ export default {
                     <tbody>
                         <template v-for="client in oauthClients" :key="client.ClientId">
                             <tr>
-                                <td><strong>{{ client.ClientId }}</strong><div v-if="client.Description" style="color:var(--text-muted,#888)">{{ client.Description }}</div></td>
+                                <td><strong>{{ client.ClientId }}</strong><div class="muted" v-if="client.Description">{{ client.Description }}</div></td>
                                 <td>{{ [client.HasKey ? 'Key pair' : '', client.AllowDeviceFlow ? 'Device code' : ''].filter(Boolean).join(' + ') || '-' }}</td>
                                 <td :title="clientScopesLabel(client)">{{ clientScopesLabel(client) }}</td>
                                 <td>{{ client.Enable ? 'Enabled' : 'Disabled' }}</td>
                             </tr>
                             <tr v-for="device in client.Devices" :key="device.Id">
-                                <td colspan="4" style="padding-left:28px">
+                                <td class="indent-28" colspan="4">
                                     Paired screen - paired {{ timeLabel(device.PairedUtc) }}, last renewed {{ timeLabel(device.LastSeenUtc) }}, renews itself until {{ timeLabel(device.ExpiresUtc) }}
-                                    <button style="margin-left:12px" :disabled="endingPairing[device.Id]" @click="endPairing(client, device)">{{ endingPairing[device.Id] ? 'Ending...' : 'End pairing' }}</button>
+                                    <button class="ml-12" :disabled="endingPairing[device.Id]" @click="endPairing(client, device)">{{ endingPairing[device.Id] ? 'Ending...' : 'End pairing' }}</button>
                                 </td>
                             </tr>
                             <tr v-if="client.AllowDeviceFlow && client.Devices.length === 0">
-                                <td colspan="4" style="padding-left:28px;color:var(--text-muted,#888)">No screen paired.</td>
+                                <td class="indent-28 muted" colspan="4">No screen paired.</td>
                             </tr>
                         </template>
                     </tbody>
@@ -457,12 +457,12 @@ export default {
                 </template>
                 <input v-else v-model="newCredentialPassword" type="password" placeholder="Password" style="width:180px" />
                 <label><input type="checkbox" v-model="newCredential.Enable" /> Enable</label>
-                <role-scopes :cred="newCredential" :kind="newCredential.Kind" :roles="roles" :catalog="scopeCatalog" style="width:100%" />
+                <role-scopes class="w-full" :cred="newCredential" :kind="newCredential.Kind" :roles="roles" :catalog="scopeCatalog" />
                 <button :disabled="creating" @click="createCredential">{{ creating ? 'Adding...' : 'Add' }}</button>
             </div>
             <div class="deploy-form">
                 <strong>What these rights are for</strong>
-                <ul style="margin:6px 0 0 18px;">
+                <ul class="compact-list">
                     <li><strong>Machine</strong> — an Edge or package's token; stored encrypted (the Server can still decrypt it to hand back out when launching packages), shown once at creation/reset and never again.</li>
                     <li><strong>API token</strong> — for a script, a dashboard or a kiosk calling the Console APIs (never an Edge or a package). Generated by the Server as <code>omk_&lt;id&gt;_&lt;secret&gt;</code>, shown once, then only a hash is kept. It can expire, be disabled, or be rotated.</li>
                     <li><strong>Human</strong> — a console login; stored as a one-way hash, never shown or resubmitted once set.</li>
@@ -472,7 +472,7 @@ export default {
             </div>
             <div v-if="lockedIps.length > 0" class="deploy-form">
                 <h3>Locked-out IPs</h3>
-                <p style="margin-top:-4px;color:var(--text-muted,#888)">Too many failed AccessKey attempts (brute-force protection) - blocked regardless of what credential they try next, until the lockout expires or is cleared here.</p>
+                <p class="hint">Too many failed AccessKey attempts (brute-force protection) - blocked regardless of what credential they try next, until the lockout expires or is cleared here.</p>
                 <div class="table-scroll">
                 <table class="data-table">
                     <thead>
@@ -493,7 +493,7 @@ export default {
             </div>
             <p>
                 <input v-model="filter" placeholder="Filter by name" style="width: 260px;" />
-                <select v-model="kindFilter" style="margin-left:8px">
+                <select class="ml-8" v-model="kindFilter">
                     <option value="">All kinds</option>
                     <option value="Machine">Machine</option>
                     <option value="Human">Human</option>
@@ -515,7 +515,7 @@ export default {
                         <tr>
                             <td>
                                 {{ credential.Name }}
-                                <div v-if="credential.Kind === 'Token'" class="muted" style="font-size:0.8em;">
+                                <div v-if="credential.Kind === 'Token'" class="muted text-sm">
                                     <code>omk_{{ credential.TokenId }}_…</code>
                                     <span :class="{ error: isExpired(credential) }"> · {{ expiryLabel(credential) }}</span>
                                 </div>
@@ -533,7 +533,7 @@ export default {
                         </tr>
                         <tr v-if="expanded === credential.Name">
                             <td colspan="6" class="detail-panel">
-                                <div class="detail-columns" style="grid-template-columns: 1fr;">
+                                <div class="detail-columns cols-1">
                                     <div>
                                         <h4>Edit '{{ editCredential.Name }}' ({{ editCredential.Kind }})</h4>
                                         <div class="setting-row" v-if="editCredential.Kind === 'Token'">
@@ -564,14 +564,14 @@ export default {
                                         </div>
                                         <label><input type="checkbox" v-model="editCredential.Enable" /> Enable</label>
                                         <role-scopes :cred="editCredential" :kind="editCredential.Kind" :roles="roles" :catalog="scopeCatalog" />
-                                        <div style="margin-top:8px;"><button :disabled="saving" @click="saveCredential">{{ saving ? 'Saving...' : 'Save' }}</button></div>
+                                        <div class="mt-8"><button :disabled="saving" @click="saveCredential">{{ saving ? 'Saving...' : 'Save' }}</button></div>
                                     </div>
                                 </div>
                             </td>
                         </tr>
                         <tr v-if="authExpanded === credential.Name">
                             <td colspan="6" class="detail-panel">
-                                <div class="detail-columns" style="grid-template-columns: repeat(3, 1fr);">
+                                <div class="detail-columns cols-3">
                                     <div>
                                         <h4>Message authorizations</h4>
                                         <label>Default:
@@ -628,7 +628,7 @@ export default {
                                         <button @click="addGroupRule">Add rule</button>
                                     </div>
                                 </div>
-                                <button :disabled="savingAuth" @click="saveAuthorizations(credential)" style="margin-top:8px;">{{ savingAuth ? 'Saving...' : 'Save authorizations' }}</button>
+                                <button class="mt-8" :disabled="savingAuth" @click="saveAuthorizations(credential)">{{ savingAuth ? 'Saving...' : 'Save authorizations' }}</button>
                             </td>
                         </tr>
                     </template>
@@ -639,9 +639,9 @@ export default {
             <modal :show="!!revealDialog" :title="revealDialog ? revealDialog.name + ' - ' + revealDialog.label : ''" @close="closeReveal">
                 <template v-if="revealDialog">
                     <p>This is shown <strong>once</strong>. Copy it now - it cannot be displayed again afterwards.</p>
-                    <p><input :value="revealDialog.value" readonly style="width:100%;font-family:monospace" @focus="$event.target.select()" /></p>
+                    <p><input class="w-full mono" :value="revealDialog.value" readonly @focus="$event.target.select()" /></p>
                     <button type="button" @click="copyRevealed">Copy</button>
-                    <label style="display:block;margin-top:12px;"><input type="checkbox" v-model="revealAck" /> I've saved this value</label>
+                    <label class="d-block mt-12"><input type="checkbox" v-model="revealAck" /> I've saved this value</label>
                 </template>
                 <template #footer>
                     <button :disabled="!revealAck" @click="closeReveal">Close</button>

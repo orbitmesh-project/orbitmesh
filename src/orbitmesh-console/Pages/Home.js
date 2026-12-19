@@ -1,6 +1,8 @@
 import { store } from "../Scripts/store.js";
+import Icon from "../Scripts/Icon.js";
 
 export default {
+    components: { Icon },
     data() {
         return { store };
     },
@@ -48,18 +50,18 @@ export default {
                 </div>
                 <div class="stat-card" :class="{ attention: packageStats.attention > 0 }">
                     <div class="stat-value">{{ packageStats.attention }}</div>
-                    <div class="stat-label">Packages needing attention</div>
+                    <div class="stat-label"><icon v-if="packageStats.attention > 0" name="alert" :size="14" class="stat-flag"></icon>Packages needing attention</div>
                 </div>
                 <div class="stat-card" :class="{ attention: updateCount > 0 }">
                     <div class="stat-value">{{ updateCount }}</div>
-                    <div class="stat-label">Updates available</div>
+                    <div class="stat-label"><icon v-if="updateCount > 0" name="alert" :size="14" class="stat-flag"></icon>Updates available</div>
                 </div>
             </div>
 
             <h3>Recent errors</h3>
             <ul v-if="recentErrors.length > 0" class="log-list">
                 <li v-for="(log, i) in recentErrors" :key="i" class="log-error">
-                    [{{ log.EdgeName }}/{{ log.PackageName }}] {{ new Date(log.Date).toLocaleTimeString() }} - {{ log.Message }}
+                    <span class="log-level">{{ log.Level }}</span> [{{ log.EdgeName }}/{{ log.PackageName }}] {{ new Date(log.Date).toLocaleTimeString() }} - {{ log.Message }}
                 </li>
             </ul>
             <p v-else class="empty">No errors logged this session.</p>

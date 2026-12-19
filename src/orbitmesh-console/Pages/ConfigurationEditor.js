@@ -75,7 +75,7 @@ export default {
             <h2>Configuration Editor</h2>
             <p class="empty">Editing the raw server configuration. Saving validates the JSON structurally and refuses
             a change that would revoke your own Management API access, but a bad edit can still disrupt edges/packages - review before deploying.</p>
-            <div class="actions" style="margin-bottom:10px;">
+            <div class="actions mb-10">
                 <button :disabled="loading" @click="load">Reload from server</button>
                 <button :disabled="saving" @click="save()">Save</button>
                 <button :disabled="saving" @click="save(true)">Save &amp; Deploy</button>

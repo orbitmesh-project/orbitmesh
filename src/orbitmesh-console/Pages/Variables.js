@@ -49,7 +49,7 @@ export default {
             }
         },
         async remove(v) {
-            if (!(await store.confirm(`Remove variable '${v.Name}'? Any package setting still referencing {${v.Name}} will keep that literal text instead of a real value.`))) {
+            if (!(await store.confirm(`Remove variable '${v.Name}'? Any package setting still referencing {${v.Name}} will keep that literal text instead of a real value.`, { title: "Remove variable", confirmLabel: "Remove", danger: true }))) {
                 return;
             }
             this.removing[v.Name] = true;
@@ -115,11 +115,11 @@ export default {
                                 <td colspan="4" class="detail-panel">
                                     <div class="setting-row">
                                         <label>Value</label>
-                                        <input :type="editIsSecret ? 'password' : 'text'" v-model="editValue"
-                                               :placeholder="editIsSecret ? 'Leave blank to keep the current value' : ''" style="flex:1" />
+                                        <input class="flex-1" :type="editIsSecret ? 'password' : 'text'" v-model="editValue"
+                                               :placeholder="editIsSecret ? 'Leave blank to keep the current value' : ''" />
                                     </div>
                                     <label><input type="checkbox" v-model="editIsSecret" /> Secret (encrypted, hidden by default)</label>
-                                    <div style="margin-top:10px">
+                                    <div class="mt-10">
                                         <button :disabled="saving" @click="save(v)">{{ saving ? 'Saving...' : 'Save' }}</button>
                                         <button @click="editing = null">Cancel</button>
                                     </div>
@@ -131,13 +131,13 @@ export default {
                 </div>
                 <p v-else class="empty">No variables yet.</p>
 
-                <h3 style="margin-top:24px">Create a new variable</h3>
+                <h3 class="mt-24">Create a new variable</h3>
                 <div class="setting-row">
                     <input v-model="newVariable.name" placeholder="Name (e.g. Latitude)" style="width:200px" />
-                    <input :type="newVariable.isSecret ? 'password' : 'text'" v-model="newVariable.value" placeholder="Value" style="flex:1" />
+                    <input class="flex-1" :type="newVariable.isSecret ? 'password' : 'text'" v-model="newVariable.value" placeholder="Value" />
                 </div>
                 <label><input type="checkbox" v-model="newVariable.isSecret" /> Secret (encrypted, hidden by default)</label>
-                <div style="margin-top:10px">
+                <div class="mt-10">
                     <button :disabled="creating" @click="createVariable">{{ creating ? 'Creating...' : 'Create variable' }}</button>
                 </div>
             </template>

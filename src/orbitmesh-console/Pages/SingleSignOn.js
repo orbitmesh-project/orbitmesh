@@ -168,7 +168,7 @@ export default {
                 this.error = problem;
                 return;
             }
-            if (!this.form.localLoginEnabled && !(await store.confirm("Turn off local sign-in? Only single sign-on will work afterwards - if the provider is unreachable or misconfigured, nobody can sign in until you edit appsettings.json on the server."))) {
+            if (!this.form.localLoginEnabled && !(await store.confirm("Turn off local sign-in? Only single sign-on will work afterwards - if the provider is unreachable or misconfigured, nobody can sign in until you edit appsettings.json on the server.", { title: "Turn off local sign-in", confirmLabel: "Turn off", danger: true }))) {
                 return;
             }
             this.saving = true;
@@ -241,8 +241,8 @@ export default {
 
             <div class="deploy-form sso-form">
                 <h3>Role mappings</h3>
-                <p class="muted" style="width:100%;margin:0;">A person gets the scopes of every mapping whose group they belong to (a role's, plus any added), and is refused when none matches.</p>
-                <p v-if="form.roleMappings.length === 0" class="empty" style="width:100%;margin:0;">No mapping yet.</p>
+                <p class="muted w-full m-0">A person gets the scopes of every mapping whose group they belong to (a role's, plus any added), and is refused when none matches.</p>
+                <p v-if="form.roleMappings.length === 0" class="empty w-full m-0">No mapping yet.</p>
                 <div v-for="(mapping, index) in form.roleMappings" :key="index" class="sso-mapping">
                     <div class="sso-mapping-head">
                         <input v-model="mapping.group" placeholder="Group name" />
@@ -271,7 +271,7 @@ export default {
                 <label class="sso-row">Idle timeout (minutes) <input v-model.number="form.sessionIdleMinutes" type="number" min="1" style="width:90px" /></label>
                 <label class="sso-row">Maximum lifetime (hours) <input v-model.number="form.sessionMaxHours" type="number" min="1" style="width:90px" /></label>
                 <label class="sso-row"><input type="checkbox" v-model="form.localLoginEnabled" /> Allow signing in with a local account <span class="muted">(username and password)</span></label>
-                <p v-if="!form.localLoginEnabled" class="error" style="width:100%;margin:0;">With local sign-in off, there is no break-glass account: if the provider is down or misconfigured, nobody can sign in until appsettings.json is edited on the server.</p>
+                <p v-if="!form.localLoginEnabled" class="error w-full m-0">With local sign-in off, there is no break-glass account: if the provider is down or misconfigured, nobody can sign in until appsettings.json is edited on the server.</p>
             </div>
 
             <div class="actions">

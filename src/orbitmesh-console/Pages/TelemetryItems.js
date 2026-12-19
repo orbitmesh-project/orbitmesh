@@ -105,11 +105,16 @@ export default {
         refresh(so) {
             store.consumer.server.requestTelemetryItems(so.EdgeName, so.PackageName, so.Name, so.Type);
         },
-        copyValue(so) {
-            navigator.clipboard.writeText(this.formatValue(so.Value));
+        async copyValue(so) {
+            try {
+                await navigator.clipboard.writeText(this.formatValue(so.Value));
+                store.notify("Value copied to clipboard.", "success");
+            } catch {
+                store.notify("Could not copy automatically - select the value and copy it manually.", "error");
+            }
         },
         async purgeOne(so) {
-            if (!(await store.confirm(`Purge ${so.EdgeName}/${so.PackageName}/${so.Name}?`))) {
+            if (!(await store.confirm(`Purge ${so.EdgeName}/${so.PackageName}/${so.Name}?`, { title: "Purge telemetry item", confirmLabel: "Purge", danger: true }))) {
                 return;
             }
             store.controller.server.purgeTelemetryItems(so.EdgeName, so.PackageName, so.Name, so.Type);
@@ -130,6 +135,9 @@ export default {
                         delete store.telemetryItems[key];
                     }
                 } else if (this.purgeTarget) {
+                    if (!(await store.confirm(`Purge every telemetry item of ${this.purgeTarget}?`, { title: "Purge package telemetry", confirmLabel: "Purge", danger: true }))) {
+                        return;
+                    }
                     const [edgeName, packageName] = this.purgeTarget.split("/");
                     store.controller.server.purgeTelemetryItems(edgeName, packageName, "*", "*");
                     for (const key of Object.keys(store.telemetryItems)) {
@@ -137,7 +145,7 @@ export default {
                             delete store.telemetryItems[key];
                         }
                     }
-                } else if (await store.confirm("Purge every telemetry item from every package?")) {
+                } else if (await store.confirm("Purge every telemetry item from every package?", { title: "Purge all telemetry", confirmLabel: "Purge everything", danger: true })) {
                     store.controller.server.purgeTelemetryItems("*", "*", "*", "*");
                     for (const key of Object.keys(store.telemetryItems)) {
                         delete store.telemetryItems[key];
@@ -153,17 +161,17 @@ export default {
         <div>
             <h2>Telemetry</h2>
             <div class="log-filters">
-                <input v-model="filter" placeholder="Filter by edge/package/name" style="width:300px" />
-                <select v-model="packageFilter">
+                <input v-model="filter" placeholder="Filter by edge/package/name" aria-label="Filter by edge, package or name" style="width:300px" />
+                <select v-model="packageFilter" aria-label="Package">
                     <option value="">All packages</option>
                     <option v-for="p in packages" :key="p" :value="p">{{ p }}</option>
                 </select>
-                <button @click="showPurge = !showPurge">{{ showPurge ? 'Close' : 'Purge...' }}</button>
+                <button type="button" :aria-expanded="showPurge ? 'true' : 'false'" @click="showPurge = !showPurge">{{ showPurge ? 'Close' : 'Purge...' }}</button>
             </div>
             <div v-if="showPurge" class="deploy-form">
                 <div class="rule-field">
-                    <label>Scope</label>
-                    <select v-model="purgeTarget">
+                    <label for="purge-scope">Scope</label>
+                    <select id="purge-scope" v-model="purgeTarget">
                         <option value="">Everything</option>
                         <option v-for="p in pairs" :key="p" :value="p">{{ p }}</option>
                     </select>

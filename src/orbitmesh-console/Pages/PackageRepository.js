@@ -66,7 +66,7 @@ export default {
         async installFromFeed(hit) {
             const versions = await api.getNuGetPackageVersions(hit.FeedName, hit.Id);
             const latest = versions[0];
-            if (!(await store.confirm(`Install ${hit.Id} ${latest} from '${hit.FeedName}'?`))) {
+            if (!(await store.confirm(`Install ${hit.Id} ${latest} from '${hit.FeedName}'?`, { title: "Install package", confirmLabel: "Install" }))) {
                 return;
             }
             this.installing = hit.Id;
@@ -88,7 +88,7 @@ export default {
         },
         async updateFromFeed(pkg) {
             const status = this.updateStatus(pkg);
-            if (!status || !(await store.confirm(`Update ${this.packageKey(pkg)} to ${status.LatestVersion}?`))) {
+            if (!status || !(await store.confirm(`Update ${this.packageKey(pkg)} to ${status.LatestVersion}?`, { title: "Update package", confirmLabel: "Update" }))) {
                 return;
             }
             this.installing = status.Id;
@@ -101,7 +101,7 @@ export default {
             }
         },
         async remove(pkg) {
-            if (!(await store.confirm(`Remove ${pkg.Filename} from the repository?`))) {
+            if (!(await store.confirm(`Remove ${pkg.Filename} from the repository?`, { title: "Remove package file", confirmLabel: "Remove", danger: true }))) {
                 return;
             }
             await api.removePackageFile(pkg.Filename);
@@ -134,10 +134,10 @@ export default {
     template: `
         <div>
             <h2>Package Repository</h2>
-            <p style="display:flex; gap:10px; align-items:center;">
+            <p class="inline-actions">
                 <label class="upload-button">
                     {{ uploading ? 'Uploading...' : 'Upload package .zip' }}
-                    <input type="file" accept=".zip" @change="onFileSelected" :disabled="uploading" style="display:none" />
+                    <input type="file" accept=".zip" @change="onFileSelected" :disabled="uploading" hidden />
                 </label>
                 <button @click="showBrowse = true; searchNuGet()">Online Package Repository</button>
                 <button @click="store.loadPackageRepository(); refreshUpdates()">Refresh</button>
@@ -146,7 +146,7 @@ export default {
             <modal :show="showBrowse" title="Online Package Repository" @close="showBrowse = false">
                 <template #default>
                     <p>
-                        <input v-model="nuGetQuery" placeholder="Search..." @keyup.enter="searchNuGet" style="width:100%" />
+                        <input class="w-full" v-model="nuGetQuery" placeholder="Search..." @keyup.enter="searchNuGet" />
                     </p>
                     <div v-if="nuGetSearching" class="empty">Searching...</div>
                     <template v-else>

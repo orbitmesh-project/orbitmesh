@@ -5,6 +5,46 @@ the root of this project, bumped by `cicd/release-static-site.ps1`.
 
 ## [Unreleased]
 
+### Changed
+
+- **Keyboard and screen readers.** The **Fleet** and **Administration** menus are now buttons that open with Enter, Space or
+  the Down arrow (Up/Down move between the links, Escape closes them), instead of popups that only opened on mouse hover - so
+  Edges, Packages, Credentials and the rest can be reached without a mouse or on a touch screen. Dialogs now take focus when they
+  open, keep Tab inside, close with Escape and give focus back to the button that opened them. Icon buttons have a spoken name, the
+  emoji icons are now SVG, notifications are announced by screen readers, and there is a "Skip to main content" link.
+- Every control now shows the same solid focus ring, including the buttons of the component-updates panel. Animations are skipped
+  when the system asks for reduced motion.
+- **Readability of the light theme.** The green, amber, red and blue of badges, buttons, links and error text are darker, so their
+  text now reaches the 4.5:1 contrast of WCAG AA (it was between 2.8 and 4.5). Buttons, fields and drop-downs have a more visible
+  outline, in both themes, and placeholders are no longer a washed-out gray.
+- **Row actions are easier to pick.** On the Edges and Packages pages, each row shows the action you most likely want as a button
+  (**Manage**, and **Start** or **Stop** depending on the package's state) and puts the rest behind a **⋯** menu: Restart, Check for
+  update and Remove edge; Reload and Remove package. The menu works with the arrow keys, Escape closes it. The main call to action of a
+  form or page (Add, Approve, Deploy a package, Save) is now the one highlighted button.
+- **Confirmations say what they will do.** The dialog is titled after the action ("Remove edge", "Rotate token", "Install package") and
+  its button carries the verb ("Remove", "Restart", "Install") instead of a bare "Confirm". Only destructive actions are red: restarting
+  an edge or installing a package no longer looks like a deletion. Purging the telemetry of one package now asks first, and **Copy value**
+  says whether it worked.
+- **Forms tell you what is missing next to the field.** Adding an edge, approving a pending edge and the Deploy a package dialog show a
+  visible label for each field and, when something is missing or invalid, a message under that field (it stays until fixed, unlike a
+  notification), with focus on the first one. Filters and the other unlabeled fields have a name for screen readers.
+- **Not by color alone.** Each line of the Console log and of the Home page's recent errors starts with its level (DEBUG, INFO,
+  WARN, ERROR, FATAL), and the "Packages needing attention" and "Updates available" cards carry a warning icon when they need a look.
+- **The OrbitMesh logo** replaces the plain-text name in the header and above the sign-in form: white on the dark theme, navy on the
+  light one. It ships inside the Console (no download from elsewhere), so it also shows on a LAN with no internet access.
+- **The theme follows your system.** Until you pick one with the sun/moon button, the Console is light or dark like your operating
+  system and switches with it (a night-time dark mode, for instance). Once you pick one, that choice is kept as before. It used to
+  start dark whatever the system said.
+- **Fields look the same on every page, and text follows one set of sizes.** Text fields, drop-downs and text areas share the same
+  border, padding and height (the package settings and the rule editors were slightly tighter than the rest), and the small, regular
+  and large text sizes are the same everywhere. Numbers in tables and cards line up in columns, and the page text has a little more
+  line spacing.
+
+### Fixed
+
+- **The access key of an approved edge is shown in a dialog again.** The dialog that shows the key once, with "I've saved this value",
+  was not being created on the Edges page, so the key appeared as plain text in the page, without its Close button.
+
 ## [1.5.2]
 
 Needs Server 1.6.2 or later for the new list.

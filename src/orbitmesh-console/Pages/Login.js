@@ -1,11 +1,13 @@
 import { store } from "../Scripts/store.js";
 import * as oidc from "../Scripts/oidc.js";
 import { getSetupStatus, createAdminAccount } from "../Scripts/management-api.js";
+import Brand from "../Scripts/Brand.js";
 
 // Signing in happens on the Server's own page (see Scripts/oidc.js): it asks for the password, or sends the person to the
 // identity provider (Authelia...), then brings the browser back here with a token. This page only does the two things that
 // can't be done there: create the very first administrator, and start the trip.
 export default {
+    components: { Brand },
     props: {},
     data() {
         return { needsSetup: false, checking: true, username: "Administrator", password: "", confirmPassword: "", error: null, submitting: false, store };
@@ -65,10 +67,10 @@ export default {
     },
     template: `
         <div class="login-box">
-            <h2>OrbitMesh</h2>
+            <h2 class="login-brand"><brand></brand></h2>
             <p v-if="checking" class="muted">Loading...</p>
             <template v-else>
-                <p v-if="error" class="error">{{ error }}</p>
+                <p v-if="error" class="error" role="alert">{{ error }}</p>
                 <form v-if="needsSetup" @submit.prevent="createAdmin">
                     <p class="muted">No account exists yet - create the admin account.</p>
                     <label>Username <input v-model="username" autocomplete="username" /></label>

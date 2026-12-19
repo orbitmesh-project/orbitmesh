@@ -2,6 +2,7 @@ import { store } from "../Scripts/store.js";
 import * as api from "../Scripts/management-api.js";
 import CodeEditor from "../Scripts/CodeEditor.js";
 import Modal from "../Scripts/Modal.js";
+import ActionMenu from "../Scripts/ActionMenu.js";
 
 // "0" is valid JSON whether a token sits bare or already inside quotes.
 const withPlaceholderVariables = (text) => text.replace(/\{(\w+)\}/g, "0");
@@ -30,11 +31,11 @@ function validateSettingsJson(settings, meta) {
 }
 
 export default {
-    components: { CodeEditor, Modal },
+    components: { CodeEditor, Modal, ActionMenu },
     data() {
         return {
             store, busy: {}, expanded: null, editSettings: {}, editSettingsMeta: {}, editGroups: "", editRecovery: null, loadingDetail: false,
-            variablesList: [], removeDialog: null,
+            variablesList: [], removeDialog: null, settingsError: null,
             wizard: this.freshWizard(), deploying: false
         };
     },
@@ -81,6 +82,10 @@ export default {
         },
         key(pkg) {
             return pkg.EdgeName + "/" + pkg.Package.Name;
+        },
+        // Start or Stop, whichever applies - the row offers the one action that does something, not both side by side.
+        isRunning(pkg) {
+            return pkg.State === "Started";
         },
         async run(pkg, action) {
             const key = this.key(pkg);
@@ -164,6 +169,7 @@ export default {
                 return;
             }
             this.expanded = key;
+            this.settingsError = null;
             this.loadingDetail = true;
             try {
                 const [settings, groups, recovery] = await Promise.all([
@@ -201,8 +207,8 @@ export default {
         },
         async saveSettings(pkg) {
             const error = validateSettingsJson(this.editSettings, this.editSettingsMeta);
+            this.settingsError = error;
             if (error) {
-                store.notify(error, "error");
                 return;
             }
             try {
@@ -222,7 +228,7 @@ export default {
             store.notify("Recovery options saved.", "success");
         },
         freshWizard() {
-            return { open: false, step: 1, edgeName: "", packageFile: "", name: "", nameTouched: false, enable: true, autoStart: true, settings: {}, settingsMeta: {} };
+            return { open: false, step: 1, edgeName: "", packageFile: "", name: "", nameTouched: false, enable: true, autoStart: true, settings: {}, settingsMeta: {}, errors: {}, settingsError: null };
         },
         openWizard() {
             this.wizard = this.freshWizard();
@@ -245,8 +251,15 @@ export default {
         // repository zip) - same backfill-with-defaults logic toggleManage uses for an already-deployed
         // instance, just against the manifest alone since nothing is deployed yet at this point.
         wizardNext() {
-            if (!this.wizard.edgeName || !this.wizard.packageFile || !this.wizard.name) {
-                store.notify("Edge, package file and instance name are all required.", "error");
+            // Each missing field says so next to itself (a toast is gone before it can be acted on); focus goes to the first one.
+            this.wizard.errors = {
+                edge: this.wizard.edgeName ? null : "Choose the edge to deploy to.",
+                package: this.wizard.packageFile ? null : "Choose the package file to deploy.",
+                name: this.wizard.name.trim() ? null : "Enter a name for this instance."
+            };
+            const firstInvalid = ["edge", "package", "name"].find((field) => this.wizard.errors[field]);
+            if (firstInvalid) {
+                document.getElementById("wizard-" + firstInvalid)?.focus();
                 return;
             }
             if (this.wizardRuntimeMismatch) {
@@ -268,8 +281,8 @@ export default {
         },
         async wizardDeploy() {
             const error = validateSettingsJson(this.wizard.settings, this.wizard.settingsMeta);
+            this.wizard.settingsError = error;
             if (error) {
-                store.notify(error, "error");
                 return;
             }
             this.deploying = true;
@@ -299,42 +312,50 @@ export default {
     template: `
         <div>
             <h2>Packages</h2>
-            <p><button @click="openWizard">Deploy a package</button></p>
+            <p><button type="button" class="btn-primary" @click="openWizard">Deploy a package</button></p>
 
             <modal :show="wizard.open" :title="wizard.step === 1 ? 'Deploy a package' : 'Configure ' + wizard.name" @close="closeWizard">
                 <template #default>
                     <div v-if="wizard.step === 1">
                         <p>
-                            <label>Edge<br />
-                                <select v-model="wizard.edgeName" style="width:100%">
+                            <label>Edge <span aria-hidden="true">*</span><br />
+                                <select class="w-full" id="wizard-edge" v-model="wizard.edgeName" aria-required="true"
+                                        :aria-invalid="wizard.errors.edge ? 'true' : null" :aria-describedby="wizard.errors.edge ? 'wizard-edge-error' : null"
+                                        @change="wizard.errors.edge = null">
                                     <option value="" disabled>Edge...</option>
                                     <option v-for="s in Object.keys(store.edges)" :key="s" :value="s">{{ s }}</option>
                                 </select>
                             </label>
+                            <span v-if="wizard.errors.edge" id="wizard-edge-error" class="field-error" role="alert">{{ wizard.errors.edge }}</span>
                         </p>
                         <p>
-                            <label>Package<br />
-                                <select v-model="wizard.packageFile" @change="onWizardPackageChange" style="width:100%">
+                            <label>Package <span aria-hidden="true">*</span><br />
+                                <select class="w-full" id="wizard-package" v-model="wizard.packageFile" @change="onWizardPackageChange(); wizard.errors.package = null; wizard.errors.name = null" aria-required="true"
+                                        :aria-invalid="wizard.errors.package ? 'true' : null" :aria-describedby="wizard.errors.package ? 'wizard-package-error' : null">
                                     <option value="" disabled>Package file...</option>
                                     <option v-for="p in (store.packagesRepository || [])" :key="p.Filename" :value="p.Filename">{{ p.Filename }}</option>
                                 </select>
                             </label>
+                            <span v-if="wizard.errors.package" id="wizard-package-error" class="field-error" role="alert">{{ wizard.errors.package }}</span>
                         </p>
                         <p>
-                            <label>Instance name<br />
-                                <input v-model="wizard.name" @input="wizard.nameTouched = true" placeholder="Instance name" style="width:100%" />
+                            <label>Instance name <span aria-hidden="true">*</span><br />
+                                <input class="w-full" id="wizard-name" v-model="wizard.name" @input="wizard.nameTouched = true; wizard.errors.name = null" placeholder="Instance name" aria-required="true"
+                                       :aria-invalid="wizard.errors.name ? 'true' : null" :aria-describedby="wizard.errors.name ? 'wizard-name-error' : null" />
                             </label>
+                            <span v-if="wizard.errors.name" id="wizard-name-error" class="field-error" role="alert">{{ wizard.errors.name }}</span>
                         </p>
-                        <p v-if="wizardRuntimeMismatch" class="error">
+                        <p v-if="wizardRuntimeMismatch" class="error" role="alert">
                             {{ wizard.packageFile }} needs a {{ wizardPackageRuntime }} Edge, but '{{ wizard.edgeName }}' is a {{ wizardEdgeRuntime }} Edge - it would refuse to start this package.
                         </p>
                         <p>
                             <label><input type="checkbox" v-model="wizard.enable" /> Enable</label>
-                            <label style="margin-left:12px"><input type="checkbox" v-model="wizard.autoStart" /> Auto-start</label>
+                            <label class="ml-12"><input type="checkbox" v-model="wizard.autoStart" /> Auto-start</label>
                         </p>
                     </div>
-                    <div v-else>
-                        <p v-if="variablesList.length > 0" class="muted" style="margin-bottom:10px">
+                    <div v-else @input="wizard.settingsError = null">
+                        <p v-if="wizard.settingsError" class="field-error mb-10" role="alert">{{ wizard.settingsError }}</p>
+                        <p v-if="variablesList.length > 0" class="muted mb-10">
                             Available variables (click to copy the token, paste into a value below):
                             <button v-for="v in variablesList" :key="v.Name" @click="copyVariableToken(v.Name)">{{'{' + v.Name + '}'}}</button>
                         </p>
@@ -357,8 +378,8 @@ export default {
                 </template>
                 <template #footer>
                     <button v-if="wizard.step === 2" @click="wizardBack" :disabled="deploying">Back</button>
-                    <button v-if="wizard.step === 1" :disabled="wizardRuntimeMismatch" @click="wizardNext">Next</button>
-                    <button v-else :disabled="deploying" @click="wizardDeploy">{{ deploying ? 'Deploying...' : 'Deploy' }}</button>
+                    <button v-if="wizard.step === 1" class="btn-primary" :disabled="wizardRuntimeMismatch" @click="wizardNext">Next</button>
+                    <button v-else class="btn-primary" :disabled="deploying" @click="wizardDeploy">{{ deploying ? 'Deploying...' : 'Deploy' }}</button>
                 </template>
             </modal>
 
@@ -367,7 +388,7 @@ export default {
                 <div class="table-scroll">
                 <table class="data-table">
                     <thead>
-                        <tr><th>Name</th><th style="width:110px">Status</th><th style="width:90px">Version</th><th style="width:80px">CPU</th><th style="width:100px">RAM</th><th style="width:390px">Actions</th></tr>
+                        <tr><th>Name</th><th style="width:110px">Status</th><th style="width:90px">Version</th><th style="width:80px">CPU</th><th style="width:100px">RAM</th><th style="width:230px">Actions</th></tr>
                     </thead>
                     <tbody>
                         <template v-for="pkg in packages" :key="key(pkg)">
@@ -378,11 +399,13 @@ export default {
                                 <td>{{ pkg.CPU != null ? pkg.CPU.toFixed(1) + '%' : '-' }}</td>
                                 <td>{{ pkg.RAM != null ? (pkg.RAM / 1024 / 1024).toFixed(1) + ' MB' : '-' }}</td>
                                 <td class="actions">
-                                    <button :disabled="busy[key(pkg)]" @click="run(pkg, 'start')">Start</button>
-                                    <button :disabled="busy[key(pkg)]" @click="run(pkg, 'stop')">Stop</button>
-                                    <button :disabled="busy[key(pkg)]" @click="run(pkg, 'reload')">Reload</button>
-                                    <button @click="toggleManage(pkg)">{{ expanded === key(pkg) ? 'Close' : 'Manage' }}</button>
-                                    <button class="btn-danger" :disabled="busy[key(pkg)]" @click="remove(pkg)">Remove</button>
+                                    <button type="button" v-if="isRunning(pkg)" :disabled="busy[key(pkg)]" @click="run(pkg, 'stop')">Stop</button>
+                                    <button type="button" v-else :disabled="busy[key(pkg)]" @click="run(pkg, 'start')">Start</button>
+                                    <button type="button" :aria-expanded="expanded === key(pkg) ? 'true' : 'false'" @click="toggleManage(pkg)">{{ expanded === key(pkg) ? 'Close' : 'Manage' }}</button>
+                                    <action-menu :label="'More actions for ' + pkg.Package.Name">
+                                        <button type="button" role="menuitem" :disabled="busy[key(pkg)]" @click="run(pkg, 'reload')">Reload</button>
+                                        <button type="button" role="menuitem" class="btn-danger" :disabled="busy[key(pkg)]" @click="remove(pkg)">Remove package</button>
+                                    </action-menu>
                                 </td>
                             </tr>
                             <tr v-if="expanded === key(pkg)">
@@ -391,7 +414,7 @@ export default {
                                     <div v-else class="detail-columns">
                                         <div>
                                             <h4>Settings</h4>
-                                            <p v-if="variablesList.length > 0" class="muted" style="margin-bottom:10px">
+                                            <p v-if="variablesList.length > 0" class="muted mb-10">
                                                 Available variables (click to copy the token, paste into a value below):
                                                 <button v-for="v in variablesList" :key="v.Name" @click="copyVariableToken(v.Name)">{{'{' + v.Name + '}'}}</button>
                                             </p>
@@ -408,12 +431,13 @@ export default {
                                                 <textarea v-else v-model="editSettings[name]" rows="2"></textarea>
                                             </div>
                                             <p v-if="Object.keys(editSettings).length === 0" class="empty">No settings.</p>
-                                            <button @click="saveSettings(pkg)">Save settings</button>
+                                            <p v-if="settingsError" class="field-error mb-8" role="alert">{{ settingsError }}</p>
+                                            <button type="button" class="btn-primary" @click="saveSettings(pkg)">Save settings</button>
                                         </div>
                                         <div>
                                             <h4>Groups</h4>
-                                            <input v-model="editGroups" placeholder="comma, separated, groups" style="width:100%" />
-                                            <button @click="saveGroups(pkg)">Save groups</button>
+                                            <input class="w-full" v-model="editGroups" placeholder="comma, separated, groups" aria-label="Groups, separated by commas" />
+                                            <button type="button" class="btn-primary" @click="saveGroups(pkg)">Save groups</button>
                                         </div>
                                         <div v-if="editRecovery">
                                             <h4>Recovery options</h4>
@@ -421,7 +445,7 @@ export default {
                                             <label>Number of retry <input type="number" v-model.number="editRecovery.NumberOfRetry" /></label>
                                             <label>Reset counter after (min) <input type="number" v-model.number="editRecovery.ResetCounterAfterMinutes" /></label>
                                             <label>Restart after (sec) <input type="number" v-model.number="editRecovery.RestartPackageAfterSeconds" /></label>
-                                            <button @click="saveRecovery(pkg)">Save recovery</button>
+                                            <button type="button" class="btn-primary" @click="saveRecovery(pkg)">Save recovery</button>
                                         </div>
                                     </div>
                                 </td>
@@ -442,8 +466,8 @@ export default {
                     <p v-else class="muted">This package has no dedicated credential to remove.</p>
                 </template>
                 <template #footer>
-                    <button @click="cancelRemove">Cancel</button>
-                    <button class="btn-danger" @click="confirmRemove">Remove</button>
+                    <button type="button" @click="cancelRemove">Cancel</button>
+                    <button type="button" class="btn-danger" @click="confirmRemove">Remove package</button>
                 </template>
             </modal>
         </div>

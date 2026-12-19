@@ -58,9 +58,9 @@ export default {
         <div class="console-log">
             <h2>Console log</h2>
             <div class="log-filters">
-                <input v-model="filters.edgeName" @input="applyFilters" placeholder="Edge filter" />
-                <input v-model="filters.packageName" @input="applyFilters" placeholder="Package filter" />
-                <select v-model="filters.level" @change="applyFilters">
+                <input v-model="filters.edgeName" @input="applyFilters" placeholder="Edge filter" aria-label="Filter by edge" />
+                <input v-model="filters.packageName" @input="applyFilters" placeholder="Package filter" aria-label="Filter by package" />
+                <select v-model="filters.level" aria-label="Level" @change="applyFilters">
                     <option value="">All levels</option>
                     <option>Debug</option>
                     <option>Info</option>
@@ -73,7 +73,7 @@ export default {
             </div>
             <div class="log-container" ref="logContainer" @scroll="onScroll">
                 <div v-for="(log, i) in store.logs" :key="i" :class="levelClass(log.Level)">
-                    [{{ log.EdgeName }}/{{ log.PackageName }}] {{ new Date(log.Date).toLocaleTimeString() }} : {{ log.Message }}
+                    <span class="log-level">{{ log.Level }}</span> [{{ log.EdgeName }}/{{ log.PackageName }}] {{ new Date(log.Date).toLocaleTimeString() }} : {{ log.Message }}
                 </div>
                 <div v-if="store.logs.length === 0" class="log-empty">No log messages yet.</div>
             </div>

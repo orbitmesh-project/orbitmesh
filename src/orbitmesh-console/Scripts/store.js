@@ -82,13 +82,18 @@ function createStore() {
         }
     }
 
-    // await store.confirm("...") in place of the blocking confirm(...) - resolves true/false once the
-    // user answers. Only one at a time: a second call while one is already open replaces it, same as
-    // the native dialog (a page can't have two confirm() prompts open simultaneously either).
-    function confirmAction(message) {
+    // await store.confirm("...", { title, confirmLabel, danger }) in place of the blocking confirm(...) - resolves
+    // true/false once the user answers. Only one at a time: a second call while one is already open replaces it,
+    // same as the native dialog (a page can't have two confirm() prompts open simultaneously either).
+    // The dialog names the action (title "Remove edge", button "Remove") instead of a bare "Confirm", and only a
+    // destructive one (danger: true) gets the red button - "Restart" or "Install" must not look like "Delete".
+    function confirmAction(message, { title = "Confirm", confirmLabel = "Confirm", danger = false } = {}) {
         return new Promise((resolve) => {
             store.confirmDialog = {
                 message,
+                title,
+                confirmLabel,
+                danger,
                 answer: (result) => {
                     store.confirmDialog = null;
                     resolve(result);
