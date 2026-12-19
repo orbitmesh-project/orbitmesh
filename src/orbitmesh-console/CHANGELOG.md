@@ -5,6 +5,8 @@ the root of this project, bumped by `cicd/release-static-site.ps1`.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-19
+
 ### Changed
 
 - **Keyboard and screen readers.** The **Fleet** and **Administration** menus are now buttons that open with Enter, Space or
