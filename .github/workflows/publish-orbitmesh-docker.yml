@@ -100,7 +100,7 @@ jobs:
       PUBLISH: ${{ needs.plan.outputs.publish }}
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Read the version, and check the tag agrees with it
         id: version
@@ -125,14 +125,14 @@ jobs:
           # A registry path is lower case, an organization's name may not be.
           echo "name=ghcr.io/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')/orbitmesh/$IMAGE" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
         if: env.PUBLISH == 'true'
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Sign in to ghcr.io
         if: env.PUBLISH == 'true'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -140,7 +140,7 @@ jobs:
 
       - name: Image labels
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ steps.version.outputs.name }}
           # Exactly the version, nothing floating: see the note at the top.
@@ -152,7 +152,7 @@ jobs:
       # Checking the build: one platform, loaded into the runner so that it can be run.
       - name: Build (amd64, to check)
         if: env.PUBLISH != 'true'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: cicd/docker/Dockerfile.${{ matrix.image }}
@@ -199,7 +199,7 @@ jobs:
 
       - name: Build and push
         if: env.PUBLISH == 'true'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: cicd/docker/Dockerfile.${{ matrix.image }}
